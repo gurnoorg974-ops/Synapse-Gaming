@@ -2,4 +2,9 @@
 <resources>
     <color name="syn_bg">#0A0A0F</color>
     <color name="syn_red">#8B5CF6</color>
+    <color name="ic_bg_violet">#0B0714</color>
+    <color name="ic_bg_crimson">#100809</color>
+    <color name="ic_bg_emerald">#06100C</color>
+    <color name="ic_bg_ocean">#060B14</color>
+    <color name="ic_bg_sunset">#120A08</color>
 </resources>

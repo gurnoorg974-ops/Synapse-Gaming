@@ -30,11 +30,56 @@
             android:configChanges="orientation|screenSize|keyboardHidden|keyboard|smallestScreenSize|screenLayout|uiMode"
             android:hardwareAccelerated="true"
             android:theme="@style/Theme.Synapse" />
-        <activity android:name=".MainActivity" android:exported="true">
+        <activity android:name=".DriversActivity" android:exported="false"
+            android:theme="@style/Theme.Synapse" />
+        <activity android:name=".MainActivity" android:exported="true" />
+        <activity-alias android:name=".IconCyber" android:targetActivity=".MainActivity"
+            android:exported="true" android:enabled="true"
+            android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="Synapse Gaming">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
+        <activity-alias android:name=".IconViolet" android:targetActivity=".MainActivity"
+            android:exported="true" android:enabled="false"
+            android:icon="@mipmap/ic_launcher_violet" android:roundIcon="@mipmap/ic_launcher_violet" android:label="Synapse Gaming">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IconCrimson" android:targetActivity=".MainActivity"
+            android:exported="true" android:enabled="false"
+            android:icon="@mipmap/ic_launcher_crimson" android:roundIcon="@mipmap/ic_launcher_crimson" android:label="Synapse Gaming">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IconEmerald" android:targetActivity=".MainActivity"
+            android:exported="true" android:enabled="false"
+            android:icon="@mipmap/ic_launcher_emerald" android:roundIcon="@mipmap/ic_launcher_emerald" android:label="Synapse Gaming">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IconOcean" android:targetActivity=".MainActivity"
+            android:exported="true" android:enabled="false"
+            android:icon="@mipmap/ic_launcher_ocean" android:roundIcon="@mipmap/ic_launcher_ocean" android:label="Synapse Gaming">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".IconSunset" android:targetActivity=".MainActivity"
+            android:exported="true" android:enabled="false"
+            android:icon="@mipmap/ic_launcher_sunset" android:roundIcon="@mipmap/ic_launcher_sunset" android:label="Synapse Gaming">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
     </application>
 </manifest>

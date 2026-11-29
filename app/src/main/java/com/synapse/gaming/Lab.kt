@@ -222,29 +222,20 @@ fun LabScreen() {
 
         LabConsoles.forEach { c -> LabRow(c, c.expCore?.let { status[it] }, prefs) }
 
+        DriversPromoCard()
+
         Card(
             colors = CardDefaults.cardColors(containerColor = SynCard),
             border = BorderStroke(1.dp, SynGlassRim), shape = GxShape
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Xbox 360 (native)", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                Text("Xbox 360 (native): shelved", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Not available yet. No Xbox 360 engine can be built into Synapse today. " +
-                        "The probe checks whether the open-source aX360e code can be merged. It runs on GitHub, not on your phone.",
+                    "Probe result: aX360e shows no license for its own code, and its build did not produce an app. " +
+                        "So Synapse keeps using the outside aX360e app, which it finds and opens for you. " +
+                        "We can revisit if the developer adds a license or an official library.",
                     color = SynMuted, style = MaterialTheme.typography.bodyMedium
                 )
-                listOf(
-                    "Tap Copy probe below",
-                    "In your repo: + > Create new file",
-                    "Name it $PROBE_PATH (tap Copy file name)",
-                    "Paste the probe and commit",
-                    "Actions > X360 probe > Run workflow",
-                    "Screenshot the Summary page and send it to Claude"
-                ).forEachIndexed { i, step -> Text("${i + 1}.  $step", style = MaterialTheme.typography.bodyMedium) }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(onClick = { copyText(ctx, "x360 probe", PROBE_YAML) }) { Text("Copy probe") }
-                    OutlinedButton(onClick = { copyText(ctx, "file name", PROBE_PATH) }) { Text("Copy file name") }
-                }
             }
         }
 

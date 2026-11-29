@@ -89,6 +89,7 @@ class PlayerActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.setSustainedPerformanceMode(true)
+        ThemeState.load(this)
         val uri = Uri.parse(intent.getStringExtra("uri"))
         saveKey = (intent.getStringExtra("uri") ?: "").hashCode().toString(16)
         val core = intent.getStringExtra("core")

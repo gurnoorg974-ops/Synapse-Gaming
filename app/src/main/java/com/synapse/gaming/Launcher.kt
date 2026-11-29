@@ -21,11 +21,11 @@ fun launchGame(ctx: Context, game: Game) {
         return
     }
     val pkg = emulatorPackage(ctx, game.console) ?: game.console.emuPackage
-    launchExternal(ctx, game.uri, pkg, "${game.console.label} emulator")
+    launchExternal(ctx, game.uri, pkg, "${game.console.label} emulator", game.title)
 }
 
 // Opens a game in an outside emulator app (or just opens the app)
-fun launchExternal(ctx: Context, uri: Uri, pkg: String, label: String) {
+fun launchExternal(ctx: Context, uri: Uri, pkg: String, label: String, gameTitle: String? = null) {
     val intent = Intent(Intent.ACTION_VIEW).apply {
         setPackage(pkg)
         setDataAndType(uri, "*/*")
@@ -35,7 +35,12 @@ fun launchExternal(ctx: Context, uri: Uri, pkg: String, label: String) {
         ctx.startActivity(intent)
     } catch (e: Exception) {
         val fallback = ctx.packageManager.getLaunchIntentForPackage(pkg)
-        if (fallback != null) ctx.startActivity(fallback)
+        if (fallback != null) {
+            ctx.startActivity(fallback)
+            if (gameTitle != null) {
+                Toast.makeText(ctx, "Opened $label. Pick \"$gameTitle\" inside it.", Toast.LENGTH_LONG).show()
+            }
+        }
         else Toast.makeText(ctx, "$label not installed", Toast.LENGTH_LONG).show()
     }
 }

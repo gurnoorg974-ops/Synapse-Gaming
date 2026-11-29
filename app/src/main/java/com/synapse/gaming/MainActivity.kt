@@ -44,6 +44,7 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ThemeState.load(this)
         setContent { SynapseTheme { SynapseApp() } }
     }
 }
@@ -370,6 +371,7 @@ fun SettingsScreen(count: Int, onPick: () -> Unit, onRescan: () -> Unit) {
                 }
             }
         }
+        ThemeCard()
         AutosaveCard()
         GraphicsCard()
         TouchCard()

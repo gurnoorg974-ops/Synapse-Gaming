@@ -1,8 +1,21 @@
 package com.synapse.gaming
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -44,22 +57,47 @@ fun AboutCard() {
     }
 }
 
+// Where the chosen games folder lives on the phone, so it can be set once in an outside emulator
+private fun gamesFolderPath(ctx: Context): String? {
+    val saved = ctx.getSharedPreferences("synapse", Context.MODE_PRIVATE).getString("root", null) ?: return null
+    return try {
+        val id = DocumentsContract.getTreeDocumentId(Uri.parse(saved))
+        val volume = id.substringBefore(':')
+        val rest = id.substringAfter(':', "")
+        val base = if (volume == "primary") "/storage/emulated/0" else "/storage/$volume"
+        if (rest.isEmpty()) base else "$base/$rest"
+    } catch (e: Exception) {
+        null
+    }
+}
+
 @Composable
 fun Xbox360TipsCard() {
     val ctx = LocalContext.current
+    val folder = gamesFolderPath(ctx)?.let { "$it/${Console.XBOX360.folderName}" }
     Card(
         colors = CardDefaults.cardColors(containerColor = SynCard),
         border = BorderStroke(1.dp, SynGlassRim), shape = GxShape
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Xbox 360 speed tips", fontWeight = FontWeight.Bold)
+            Text("Xbox 360 setup and speed tips", fontWeight = FontWeight.Bold)
             Text(
-                "Xbox 360 emulation on phones is still experimental. These help the most:",
+                "Xbox 360 games open in the aX360e app. Xbox 360 emulation on phones is still experimental.",
                 color = SynMuted, style = MaterialTheme.typography.bodyMedium
             )
+            if (folder != null) {
+                Text("Games folder to use inside aX360e:", fontWeight = FontWeight.SemiBold)
+                Text(folder, color = SynRed, style = MaterialTheme.typography.bodyMedium)
+                OutlinedButton(onClick = {
+                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("folder", folder))
+                    Toast.makeText(ctx, "Path copied", Toast.LENGTH_SHORT).show()
+                }) { Text("Copy path") }
+            }
+            Text("Speed tips", fontWeight = FontWeight.SemiBold)
             listOf(
                 "Use a Snapdragon 8-series phone. Adreno graphics work best.",
-                "In the emulator's settings, choose a custom Turnip graphics driver if it offers one.",
+                "aX360e includes support for loading custom GPU drivers. Look for a driver option in its settings and try a custom Turnip driver.",
                 "Lower the render resolution and turn off extras like anti-aliasing.",
                 "Turn on your phone's Game or Performance mode, stay charged, keep it cool, and close other apps.",
                 "Some games will stay slow whatever you change."
@@ -72,6 +110,7 @@ fun Xbox360TipsCard() {
                 if (launch != null) ctx.startActivity(launch)
                 else Toast.makeText(ctx, "No Xbox 360 emulator installed", Toast.LENGTH_SHORT).show()
             }) { Text("Open Xbox 360 emulator") }
+            Button(onClick = { ctx.startActivity(Intent(ctx, DriversActivity::class.java)) }) { Text("Turnip driver library") }
         }
     }
 }
@@ -172,6 +211,56 @@ fun GraphicsCard() {
             Text(
                 "Higher settings look sharper but need a faster phone.",
                 color = SynMuted, style = MaterialTheme.typography.labelMedium
+            )
+        }
+    }
+}
+
+@Composable
+private fun ThemeSwatch(t: ThemePack, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Column(
+        modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            Modifier.size(56.dp).clip(CircleShape)
+                .background(Brush.linearGradient(listOf(t.primary, t.accent, t.accent2)))
+                .border(
+                    if (selected) 3.dp else 1.dp,
+                    if (selected) Color.White else Color(0x33FFFFFF), CircleShape
+                )
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            t.name, style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+        )
+    }
+}
+
+@Composable
+fun ThemeCard() {
+    val ctx = LocalContext.current
+    Card(
+        colors = CardDefaults.cardColors(containerColor = SynCard),
+        border = BorderStroke(1.dp, SynGlassRim), shape = GxShape
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Color theme", fontWeight = FontWeight.Bold)
+            Text(
+                "Changes the app colors and the home screen icon.",
+                color = SynMuted, style = MaterialTheme.typography.labelMedium
+            )
+            ThemePacks.chunked(3).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { t ->
+                        ThemeSwatch(t, ThemeState.id == t.id, Modifier.weight(1f)) { ThemeState.set(ctx, t.id) }
+                    }
+                }
+            }
+            Text(
+                "The icon can take a few seconds to change on your home screen.",
+                color = SynMuted, style = MaterialTheme.typography.labelSmall
             )
         }
     }

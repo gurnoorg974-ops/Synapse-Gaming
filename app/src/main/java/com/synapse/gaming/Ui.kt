@@ -32,7 +32,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val YellowGlass = Brush.verticalGradient(listOf(Color(0xFFFFF66B), Color(0xFFFCEE0A), Color(0xFFD8CB00)))
+private fun yellowGlass(): Brush = Brush.verticalGradient(
+    listOf(ThemeState.pack.primaryLight, ThemeState.pack.primary, ThemeState.pack.primaryDark)
+)
 
 // Squash-and-stretch while pressed: wider and shorter, then springs back with a wobble
 @Composable
@@ -52,7 +54,7 @@ private fun GlassSurface(
     val interaction = remember { MutableInteractionSource() }
     val (sx, sy) = stretchScale(interaction, 0.10f)
     val shape = RoundedCornerShape(50)
-    val fill = if (accent) YellowGlass
+    val fill = if (accent) yellowGlass()
     else Brush.verticalGradient(listOf(Color(0x40FFFFFF), Color(0x14FFFFFF)))
     Row(
         modifier
@@ -116,7 +118,7 @@ fun FloatingNav(current: Tab, onTab: (Tab) -> Unit) {
                     Modifier.weight(w).height(48.dp)
                         .graphicsLayer { scaleX = sx; scaleY = sy }
                         .clip(RoundedCornerShape(26.dp))
-                        .background(if (sel) YellowGlass else SolidColor(Color.Transparent))
+                        .background(if (sel) yellowGlass() else SolidColor(Color.Transparent))
                         .then(
                             if (sel) Modifier.drawBehind {
                                 drawRect(

@@ -110,7 +110,7 @@ fun FloatingNav(current: Tab, onTab: (Tab) -> Unit) {
                 val interaction = remember { MutableInteractionSource() }
                 val (sx, sy) = stretchScale(interaction, 0.08f)
                 val w by animateFloatAsState(
-                    if (sel) 1.9f else 1f, spring(dampingRatio = 0.6f, stiffness = 300f), label = "w"
+                    if (sel) 2.3f else 1f, spring(dampingRatio = 0.6f, stiffness = 300f), label = "w"
                 )
                 Box(
                     Modifier.weight(w).height(48.dp)
@@ -131,10 +131,10 @@ fun FloatingNav(current: Tab, onTab: (Tab) -> Unit) {
                     contentAlignment = Alignment.Center
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(t.icon, t.label, tint = if (sel) Color.Black else SynMuted, modifier = Modifier.size(22.dp))
+                        Icon(t.icon, t.label, tint = if (sel) Color.Black else SynMuted, modifier = Modifier.size(21.dp))
                         if (sel) {
-                            Spacer(Modifier.width(6.dp))
-                            Text(t.label, color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
+                            Spacer(Modifier.width(4.dp))
+                            Text(t.label, color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
                         }
                     }
                 }

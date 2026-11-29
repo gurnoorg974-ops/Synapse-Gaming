@@ -2,6 +2,8 @@ package com.synapse.gaming
 
 import android.net.Uri
 import android.os.Bundle
+import android.content.Context
+import android.view.HapticFeedbackConstants
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.WindowManager
@@ -21,8 +23,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -31,6 +36,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.swordfish.libretrodroid.GLRetroView
 import com.swordfish.libretrodroid.GLRetroViewData
 import com.swordfish.libretrodroid.ShaderConfig
+import com.swordfish.libretrodroid.Variable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -82,6 +88,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window.setSustainedPerformanceMode(true)
         val uri = Uri.parse(intent.getStringExtra("uri"))
         saveKey = (intent.getStringExtra("uri") ?: "").hashCode().toString(16)
         val core = intent.getStringExtra("core")
@@ -100,6 +107,50 @@ class PlayerActivity : ComponentActivity() {
         }
         return super.dispatchKeyEvent(event)
     }
+}
+
+data class TouchPrefs(val scale: Float, val opacity: Float, val haptics: Boolean, val show: Boolean)
+
+val LocalTouchPrefs = compositionLocalOf { TouchPrefs(1f, 0.85f, true, true) }
+
+private fun readTouchPrefs(ctx: Context): TouchPrefs {
+    val p = ctx.getSharedPreferences("synapse", Context.MODE_PRIVATE)
+    return TouchPrefs(
+        p.getFloat("t_scale", 1f), p.getFloat("t_opacity", 0.85f),
+        p.getBoolean("t_haptics", true), p.getBoolean("t_show", true)
+    )
+}
+
+// Screen filter chosen in Settings > Graphics
+private fun shaderFor(ctx: Context): ShaderConfig =
+    when (ctx.getSharedPreferences("synapse", Context.MODE_PRIVATE).getString("g_filter", "default")) {
+        "sharp" -> ShaderConfig.Sharp
+        "crt" -> ShaderConfig.CRT
+        "lcd" -> ShaderConfig.LCD
+        else -> ShaderConfig.Default
+    }
+
+// Core options for render resolution and texture upscaling
+private fun coreVariables(core: String, ctx: Context): Array<Variable> {
+    val p = ctx.getSharedPreferences("synapse", Context.MODE_PRIVATE)
+    val res = p.getString("g_res", "2") ?: "2"
+    val tex = p.getString("g_tex", "off") ?: "off"
+    val list = mutableListOf<Variable>()
+    when (core) {
+        "ppsspp" -> {
+            val size = mapOf("1" to "480x272", "2" to "960x544", "3" to "1440x816", "4" to "1920x1088")[res] ?: "960x544"
+            list += Variable("ppsspp_internal_resolution", size)
+            if (tex != "off") {
+                list += Variable("ppsspp_texture_scaling_type", "xbrz")
+                list += Variable("ppsspp_texture_scaling_level", tex)
+            }
+        }
+        "mupen64plus_next_gles3" -> {
+            val size = mapOf("1" to "320x240", "2" to "640x480", "3" to "960x720", "4" to "1280x960")[res] ?: "640x480"
+            list += Variable("mupen64plus-43screensize", size)
+        }
+    }
+    return list.toTypedArray()
 }
 
 private fun downloadCore(core: String, out: File) {
@@ -126,6 +177,7 @@ private fun downloadCore(core: String, out: File) {
 @Composable
 fun PlayerScreen(uri: Uri, core: String, ext: String) {
     val act = LocalContext.current as PlayerActivity
+    val fallbackPkg = act.intent.getStringExtra("fallbackPkg")
     var status by remember { mutableStateOf("Starting...") }
     var error by remember { mutableStateOf<String?>(null) }
     var paths by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -155,7 +207,7 @@ fun PlayerScreen(uri: Uri, core: String, ext: String) {
         delay(2200)
         act.restoreState()
         act.canSave = true
-        if (core != "ppsspp") {
+        if (core !in setOf("ppsspp", "dolphin", "play", "citra")) {
             while (true) {
                 delay(120_000)
                 act.saveState()
@@ -167,8 +219,9 @@ fun PlayerScreen(uri: Uri, core: String, ext: String) {
     val sendAxis: (Float, Float) -> Unit = { x, y ->
         act.retro?.sendMotionEvent(GLRetroView.MOTION_SOURCE_ANALOG_LEFT, x, y)
     }
-    val psStyle = core == "ppsspp" || core == "pcsx_rearmed"
-    val showStick = psStyle || core == "mupen64plus_next_gles3"
+    val psStyle = core == "ppsspp" || core == "pcsx_rearmed" || core == "play"
+    val showStick = psStyle || core in setOf("mupen64plus_next_gles3", "dolphin", "citra")
+    val tp = remember { readTouchPrefs(act) }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         val p = paths
@@ -181,7 +234,8 @@ fun PlayerScreen(uri: Uri, core: String, ext: String) {
                         gameFilePath = p.second
                         systemDirectory = File(c.filesDir, "system").apply { mkdirs() }.path
                         savesDirectory = File(c.filesDir, "saves").apply { mkdirs() }.path
-                        shader = ShaderConfig.Default
+                        shader = shaderFor(c)
+                        variables = coreVariables(core, c)
                     }
                     GLRetroView(c, data).also {
                         act.retro = it
@@ -189,7 +243,11 @@ fun PlayerScreen(uri: Uri, core: String, ext: String) {
                     }
                 }
             )
-            Controls(send, sendAxis, psStyle, showStick)
+            // DS / 3DS: touching the screen taps the game's touch screen
+            if (core == "melonds" || core == "citra") TouchScreenLayer(act)
+            CompositionLocalProvider(LocalTouchPrefs provides tp) {
+                if (tp.show) Controls(send, sendAxis, psStyle, showStick)
+            }
         } else {
             Column(
                 Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally
@@ -197,6 +255,13 @@ fun PlayerScreen(uri: Uri, core: String, ext: String) {
                 Text(error ?: status, color = Color.White)
                 if (error != null) {
                     Spacer(Modifier.height(12.dp))
+                    if (fallbackPkg != null) {
+                        OutlinedButton(onClick = {
+                            launchExternal(act, uri, fallbackPkg, "Emulator")
+                            act.finish()
+                        }) { Text("Open in emulator app") }
+                        Spacer(Modifier.height(8.dp))
+                    }
                     Button(onClick = { act.finish() }) { Text("Back") }
                 }
             }
@@ -206,9 +271,10 @@ fun PlayerScreen(uri: Uri, core: String, ext: String) {
 
 private val PadBg = Color(0x80303A46)
 
-private fun Modifier.padPress(key: Int, send: (Int, Int) -> Unit): Modifier =
+private fun Modifier.padPress(key: Int, send: (Int, Int) -> Unit, onDown: () -> Unit = {}): Modifier =
     pointerInput(key) {
         detectTapGestures(onPress = {
+            onDown()
             send(KeyEvent.ACTION_DOWN, key)
             try { awaitRelease() } finally { send(KeyEvent.ACTION_UP, key) }
         })
@@ -219,16 +285,24 @@ private fun PadButton(
     label: String, key: Int, send: (Int, Int) -> Unit, size: Int = 52,
     textColor: Color = Color.White, textSize: Int = 16
 ) {
+    val view = LocalView.current
+    val tp = LocalTouchPrefs.current
     Box(
-        Modifier.size(size.dp).background(PadBg, CircleShape).padPress(key, send),
+        Modifier.size(size.dp).background(PadBg, CircleShape).padPress(key, send) {
+            if (tp.haptics) view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        },
         contentAlignment = Alignment.Center
     ) { Text(label, color = textColor, fontSize = textSize.sp, fontWeight = FontWeight.Bold) }
 }
 
 @Composable
 private fun PillButton(label: String, key: Int, send: (Int, Int) -> Unit) {
+    val view = LocalView.current
+    val tp = LocalTouchPrefs.current
     Box(
-        Modifier.width(76.dp).height(32.dp).background(PadBg, RoundedCornerShape(16.dp)).padPress(key, send),
+        Modifier.width(76.dp).height(32.dp).background(PadBg, RoundedCornerShape(16.dp)).padPress(key, send) {
+            if (tp.haptics) view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        },
         contentAlignment = Alignment.Center
     ) { Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
 }
@@ -269,9 +343,16 @@ private fun Stick(sendAxis: (Float, Float) -> Unit) {
 private fun BoxScope.Controls(
     send: (Int, Int) -> Unit, sendAxis: (Float, Float) -> Unit, psStyle: Boolean, showStick: Boolean
 ) {
+    val tp = LocalTouchPrefs.current
+    fun Modifier.cluster(origin: TransformOrigin) = graphicsLayer {
+        scaleX = tp.scale
+        scaleY = tp.scale
+        transformOrigin = origin
+        alpha = tp.opacity
+    }
     // Left: D-pad (+ analog stick)
     Row(
-        Modifier.align(Alignment.BottomStart).padding(20.dp),
+        Modifier.align(Alignment.BottomStart).padding(20.dp).cluster(TransformOrigin(0f, 1f)),
         verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -287,7 +368,10 @@ private fun BoxScope.Controls(
     }
 
     // Right: face buttons
-    Column(Modifier.align(Alignment.BottomEnd).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        Modifier.align(Alignment.BottomEnd).padding(20.dp).cluster(TransformOrigin(1f, 1f)),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
         if (psStyle) {
             // Triangle, Square, Circle, Cross (PlayStation layout)
             PadButton("\u25B3", KeyEvent.KEYCODE_BUTTON_X, send, textColor = Color(0xFF4CD08B), textSize = 24)
@@ -309,12 +393,40 @@ private fun BoxScope.Controls(
     }
 
     // Shoulders
-    Row(Modifier.align(Alignment.TopStart).padding(16.dp)) { PadButton("L", KeyEvent.KEYCODE_BUTTON_L1, send, 48) }
-    Row(Modifier.align(Alignment.TopEnd).padding(16.dp)) { PadButton("R", KeyEvent.KEYCODE_BUTTON_R1, send, 48) }
+    Row(Modifier.align(Alignment.TopStart).padding(16.dp).cluster(TransformOrigin(0f, 0f))) { PadButton("L", KeyEvent.KEYCODE_BUTTON_L1, send, 48) }
+    Row(Modifier.align(Alignment.TopEnd).padding(16.dp).cluster(TransformOrigin(1f, 0f))) { PadButton("R", KeyEvent.KEYCODE_BUTTON_R1, send, 48) }
 
     // Select / Start
-    Row(Modifier.align(Alignment.TopCenter).padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Row(
+        Modifier.align(Alignment.TopCenter).padding(top = 20.dp).cluster(TransformOrigin(0.5f, 0f)),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
         PillButton("SELECT", KeyEvent.KEYCODE_BUTTON_SELECT, send)
         PillButton("START", KeyEvent.KEYCODE_BUTTON_START, send)
     }
+}
+
+// Sends touches on the screen to the emulator (for DS / 3DS touch screens)
+@Composable
+private fun TouchScreenLayer(act: PlayerActivity) {
+    Box(
+        Modifier.fillMaxSize().pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val p = event.changes.firstOrNull() ?: continue
+                    if (p.pressed) {
+                        // 3 = pointer input
+                        act.retro?.sendMotionEvent(
+                            3,
+                            (p.position.x / size.width).coerceIn(0f, 1f),
+                            (p.position.y / size.height).coerceIn(0f, 1f)
+                        )
+                    } else {
+                        act.retro?.sendMotionEvent(3, -1f, -1f)
+                    }
+                }
+            }
+        }
+    )
 }

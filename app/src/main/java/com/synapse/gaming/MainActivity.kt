@@ -53,6 +53,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
     Menu("Menu", MenuIcon),
     Consoles("Consoles", Icons.AutoMirrored.Filled.List),
     Cloud("Cloud", CloudIcon),
+    Lab("Lab", FlaskIcon),
     Settings("Settings", Icons.Default.Settings)
 }
 
@@ -169,6 +170,7 @@ fun SynapseMain() {
                 }
                 Tab.Consoles -> ConsolesScreen(games, { filter = it; tab = Tab.Library }, ::addGames)
                 Tab.Cloud -> CloudScreen()
+                Tab.Lab -> LabScreen()
                 Tab.Settings -> SettingsScreen(games.size, { treePicker.launch(null) }, ::rescan)
             }
         }
@@ -221,6 +223,7 @@ fun LibraryScreen(games: List<Game>, filter: Console?, onFilter: (Console?) -> U
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
         Spacer(Modifier.height(12.dp))
         Logo()
+        Text(MOTTO, color = SynMuted, style = MaterialTheme.typography.labelMedium)
         Spacer(Modifier.height(10.dp))
         OutlinedTextField(
             value = query, onValueChange = { query = it },
@@ -368,6 +371,9 @@ fun SettingsScreen(count: Int, onPick: () -> Unit, onRescan: () -> Unit) {
             }
         }
         AutosaveCard()
+        GraphicsCard()
+        TouchCard()
+        Xbox360TipsCard()
         Card(colors = CardDefaults.cardColors(containerColor = SynCard), border = androidx.compose.foundation.BorderStroke(1.dp, SynGlassRim), shape = GxShape) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Your device", fontWeight = FontWeight.Bold)
@@ -375,6 +381,6 @@ fun SettingsScreen(count: Int, onPick: () -> Unit, onRescan: () -> Unit) {
                 Text(if (SocInfo.isSnapdragon) "Snapdragon detected" else "Not a Snapdragon chip", color = SynMuted)
             }
         }
-        Text("Synapse Gaming v0.16", color = SynMuted, style = MaterialTheme.typography.labelSmall)
+        AboutCard()
     }
 }

@@ -131,6 +131,8 @@ private fun Wordmark(g: Float) {
         }
         Spacer(Modifier.height(6.dp))
         Text("GAMING", color = NeonYellow, fontSize = 15.sp, fontWeight = FontWeight.Medium, letterSpacing = 16.sp)
+        Spacer(Modifier.height(14.dp))
+        Text(MOTTO.uppercase(), color = SynMuted, fontSize = 11.sp, letterSpacing = 4.sp)
     }
 }
 

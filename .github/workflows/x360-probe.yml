@@ -1,0 +1,42 @@
+name: X360 probe
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Get source
+        run: git clone --depth 1 https://github.com/WinDroidEmulation/aX360e.git ax
+      - name: Report
+        run: |
+          cd ax
+          {
+            echo '```'
+            echo "### Top files"
+            ls -a
+            echo "### License files"
+            find . -iname 'LICENSE*' -not -path './.git/*' | head -20
+            echo "### CMake and manifest files"
+            find . \( -name CMakeLists.txt -o -name AndroidManifest.xml \) -not -path './.git/*' | head -20
+            echo "### app/build.gradle.bak"
+            head -70 app/build.gradle.bak
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Try building it
+        continue-on-error: true
+        run: |
+          cd ax
+          cp app/build.gradle.bak app/build.gradle
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ax360e-build
+          path: ax/app/build/outputs/apk/**/*.apk
+          if-no-files-found: ignore

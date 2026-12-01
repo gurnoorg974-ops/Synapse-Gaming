@@ -8,11 +8,11 @@ android {
     compileSdk = 34
     defaultConfig {
         applicationId = "com.synapse.gaming"
-        minSdk = 29
+        minSdk = 28
         targetSdk = 34
         versionCode = 1
-        versionName = "0.21"
-        ndk { abiFilters += "arm64-v8a" }
+        versionName = "0.24"
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
     buildFeatures { compose = true }
     kotlinOptions { jvmTarget = "17" }

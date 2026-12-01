@@ -104,6 +104,16 @@ fun Xbox360TipsCard() {
             ).forEach {
                 Text("•  $it", style = MaterialTheme.typography.bodyMedium)
             }
+            Text("Black screen or stuck menu?", fontWeight = FontWeight.SemiBold)
+            listOf(
+                "Try a different Turnip driver from the library. Graphics drivers are a common cause of black screens.",
+                "Set the render resolution to the lowest option in aX360e.",
+                "Update aX360e, since new versions fix game-specific problems.",
+                "Test another game. If it works, the problem is that one game.",
+                "Some games don't work in any Xbox 360 emulator yet."
+            ).forEach {
+                Text("•  $it", style = MaterialTheme.typography.bodyMedium)
+            }
             OutlinedButton(onClick = {
                 val pkg = emulatorPackage(ctx, Console.XBOX360)
                 val launch = pkg?.let { ctx.packageManager.getLaunchIntentForPackage(it) }
@@ -262,6 +272,30 @@ fun ThemeCard() {
                 "The icon can take a few seconds to change on your home screen.",
                 color = SynMuted, style = MaterialTheme.typography.labelSmall
             )
+        }
+    }
+}
+
+@Composable
+fun KeyboardCard() {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = SynCard),
+        border = BorderStroke(1.dp, SynGlassRim), shape = GxShape
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Keyboard controls", fontWeight = FontWeight.Bold)
+            Text(
+                "For BlueStacks, LDPlayer and other computer emulators. Works in games that play inside Synapse.",
+                color = SynMuted, style = MaterialTheme.typography.labelMedium
+            )
+            listOf(
+                "Arrow keys: D-pad",
+                "I J K L: analog stick",
+                "Z, X, A, S: bottom, right, left and top buttons",
+                "Q and W: left and right shoulder buttons",
+                "Enter: Start    Backspace or Right Shift: Select",
+                "Mouse click: touch screen (DS and 3DS)"
+            ).forEach { Text("•  $it", style = MaterialTheme.typography.bodyMedium) }
         }
     }
 }

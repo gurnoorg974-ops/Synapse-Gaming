@@ -48,6 +48,10 @@ import kotlin.math.roundToInt
 class PlayerActivity : ComponentActivity() {
     var retro: GLRetroView? = null
     var canSave = false
+    private var stickUp = false
+    private var stickDown = false
+    private var stickLeft = false
+    private var stickRight = false
     private var saveKey = "game"
 
     private fun autosaveOn() = getSharedPreferences("synapse", MODE_PRIVATE).getBoolean("autosave", true)
@@ -101,9 +105,29 @@ class PlayerActivity : ComponentActivity() {
     // Physical controllers go straight to the emulator
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val v = retro
-        val fromPad = (event.source and (InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK)) != 0
+        val fromPad = event.isFromSource(InputDevice.SOURCE_GAMEPAD) || event.isFromSource(InputDevice.SOURCE_JOYSTICK)
         if (v != null && fromPad && event.keyCode != KeyEvent.KEYCODE_BACK) {
             v.sendKeyEvent(event.action, event.keyCode)
+            return true
+        }
+        // Computer keyboard (BlueStacks, LDPlayer, Chromebooks)
+        if (v != null && !fromPad && event.repeatCount == 0) {
+            val mapped = KEYBOARD_MAP[event.keyCode]
+            if (mapped != null) {
+                v.sendKeyEvent(event.action, mapped)
+                return true
+            }
+            val down = event.action == KeyEvent.ACTION_DOWN
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_I -> stickUp = down
+                KeyEvent.KEYCODE_K -> stickDown = down
+                KeyEvent.KEYCODE_J -> stickLeft = down
+                KeyEvent.KEYCODE_L -> stickRight = down
+                else -> return super.dispatchKeyEvent(event)
+            }
+            val x = (if (stickRight) 1f else 0f) - (if (stickLeft) 1f else 0f)
+            val y = (if (stickDown) 1f else 0f) - (if (stickUp) 1f else 0f)
+            v.sendMotionEvent(GLRetroView.MOTION_SOURCE_ANALOG_LEFT, x, y)
             return true
         }
         return super.dispatchKeyEvent(event)
@@ -154,10 +178,38 @@ private fun coreVariables(core: String, ctx: Context): Array<Variable> {
     return list.toTypedArray()
 }
 
-private fun downloadCore(core: String, out: File) {
+// CPU type the app is running as (phones: arm64, BlueStacks / LDPlayer: x86_64)
+fun coreAbi(ctx: Context): String {
+    val dir = ctx.applicationInfo.nativeLibraryDir ?: ""
+    return when {
+        dir.endsWith("x86_64") -> "x86_64"
+        dir.endsWith("x86") -> "x86"
+        dir.endsWith("arm64") -> "arm64-v8a"
+        dir.endsWith("arm") -> "armeabi-v7a"
+        else -> "arm64-v8a"
+    }
+}
+
+private val KEYBOARD_MAP = mapOf(
+    KeyEvent.KEYCODE_DPAD_UP to KeyEvent.KEYCODE_DPAD_UP,
+    KeyEvent.KEYCODE_DPAD_DOWN to KeyEvent.KEYCODE_DPAD_DOWN,
+    KeyEvent.KEYCODE_DPAD_LEFT to KeyEvent.KEYCODE_DPAD_LEFT,
+    KeyEvent.KEYCODE_DPAD_RIGHT to KeyEvent.KEYCODE_DPAD_RIGHT,
+    KeyEvent.KEYCODE_Z to KeyEvent.KEYCODE_BUTTON_B,
+    KeyEvent.KEYCODE_X to KeyEvent.KEYCODE_BUTTON_A,
+    KeyEvent.KEYCODE_A to KeyEvent.KEYCODE_BUTTON_Y,
+    KeyEvent.KEYCODE_S to KeyEvent.KEYCODE_BUTTON_X,
+    KeyEvent.KEYCODE_Q to KeyEvent.KEYCODE_BUTTON_L1,
+    KeyEvent.KEYCODE_W to KeyEvent.KEYCODE_BUTTON_R1,
+    KeyEvent.KEYCODE_ENTER to KeyEvent.KEYCODE_BUTTON_START,
+    KeyEvent.KEYCODE_DEL to KeyEvent.KEYCODE_BUTTON_SELECT,
+    KeyEvent.KEYCODE_SHIFT_RIGHT to KeyEvent.KEYCODE_BUTTON_SELECT
+)
+
+private fun downloadCore(core: String, abi: String, out: File) {
     out.parentFile?.mkdirs()
     val tmp = File(out.path + ".tmp")
-    val url = URL("https://buildbot.libretro.com/nightly/android/latest/arm64-v8a/${core}_libretro_android.so.zip")
+    val url = URL("https://buildbot.libretro.com/nightly/android/latest/$abi/${core}_libretro_android.so.zip")
     var found = false
     url.openStream().use { raw ->
         ZipInputStream(raw).use { zip ->
@@ -186,10 +238,14 @@ fun PlayerScreen(uri: Uri, core: String, ext: String) {
     LaunchedEffect(Unit) {
         try {
             paths = withContext(Dispatchers.IO) {
-                val coreFile = File(act.filesDir, "cores/${core}_libretro_android.so")
+                val abi = coreAbi(act)
+                val coreFile = File(
+                    act.filesDir,
+                    if (abi == "arm64-v8a") "cores/${core}_libretro_android.so" else "cores/$abi/${core}_libretro_android.so"
+                )
                 if (!coreFile.exists()) {
                     status = "Downloading emulator (first time only)..."
-                    downloadCore(core, coreFile)
+                    downloadCore(core, abi, coreFile)
                 }
                 status = "Preparing game..."
                 val dir = File(act.cacheDir, "games").apply { deleteRecursively(); mkdirs() }

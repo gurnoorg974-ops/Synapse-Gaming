@@ -61,9 +61,9 @@ val FlaskIcon: ImageVector = ImageVector.Builder(
 
 private val LabConsoles = listOf(Console.GAMECUBE, Console.WII, Console.PS2, Console.N3DS)
 
-private suspend fun coreAvailable(core: String): Boolean = withContext(Dispatchers.IO) {
+private suspend fun coreAvailable(abi: String, core: String): Boolean = withContext(Dispatchers.IO) {
     try {
-        val url = URL("https://buildbot.libretro.com/nightly/android/latest/arm64-v8a/${core}_libretro_android.so.zip")
+        val url = URL("https://buildbot.libretro.com/nightly/android/latest/$abi/${core}_libretro_android.so.zip")
         val conn = url.openConnection() as HttpURLConnection
         conn.requestMethod = "HEAD"
         conn.connectTimeout = 6000
@@ -215,7 +215,7 @@ fun LabScreen() {
         OutlinedButton(onClick = {
             scope.launch {
                 checking = true
-                LabConsoles.mapNotNull { it.expCore }.distinct().forEach { status[it] = coreAvailable(it) }
+                LabConsoles.mapNotNull { it.expCore }.distinct().forEach { status[it] = coreAvailable(coreAbi(ctx), it) }
                 checking = false
             }
         }) { Text(if (checking) "Checking..." else "Check availability") }

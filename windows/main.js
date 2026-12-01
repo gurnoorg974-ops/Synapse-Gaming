@@ -1,0 +1,464 @@
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, net } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
+const { Readable, Transform } = require('stream');
+const { pipeline } = require('stream/promises');
+const { pathToFileURL } = require('url');
+const DATA = require('./src/data.js');
+
+if (process.env.SYNAPSE_DATA_DIR) app.setPath('userData', process.env.SYNAPSE_DATA_DIR);
+
+// Lets the built-in player read game files from disk (synapse-rom://rom/<token>/<file name>)
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'synapse-rom', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }
+]);
+const romTokens = new Map();
+let romCounter = 0;
+
+let win = null;
+
+// ---------- settings ----------
+const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
+function loadSettings() {
+  let s = {};
+  try { s = JSON.parse(fs.readFileSync(settingsFile(), 'utf8')); } catch (e) { /* first run */ }
+  return { theme: 'cyber', root: null, steamPath: null, emulators: {}, ...s, emulators: { ...(s.emulators || {}) } };
+}
+function saveSettings(s) {
+  fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
+  fs.writeFileSync(settingsFile(), JSON.stringify(s, null, 2));
+}
+
+// ---------- library ----------
+const JUNK = new Set(['txt', 'nfo', 'png', 'jpg', 'jpeg', 'sav', 'srm', 'state', 'ini', 'xml', 'json', 'db', 'log', 'm3u', 'sfv', 'dat', 'cfg', 'md5', 'sha1']);
+const words = (s) => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+const extOf = (name) => path.extname(name).slice(1).toLowerCase();
+
+function consoleFromFolders(names) {
+  // nearest folder first
+  for (const n of names) {
+    const w = words(n);
+    const squashed = n.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const c = DATA.CONSOLES.find((x) => x.hints.some((h) => w.includes(h) || (h.length >= 6 && squashed.includes(h))));
+    if (c) return c;
+  }
+  return null;
+}
+
+function scanLibrary(root) {
+  const games = [];
+  let visited = 0;
+  function walk(dir, ancestors, depth) {
+    if (depth > 8 || visited > 50000) return;
+    let entries = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return; }
+    for (const e of entries) {
+      visited++;
+      if (e.name.startsWith('.')) continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) { walk(full, [e.name, ...ancestors], depth + 1); continue; }
+      const ext = extOf(e.name);
+      const byFolder = consoleFromFolders(ancestors);
+      let c = null;
+      if (byFolder && !JUNK.has(ext)) c = byFolder;
+      else c = DATA.CONSOLES.find((x) => x.exts.includes(ext)) || null;
+      if (!c) continue;
+      let size = 0;
+      try { size = fs.statSync(full).size; } catch (err) { /* ignore */ }
+      games.push({ title: path.basename(e.name, path.extname(e.name)), path: full, console: c.id, ext, size });
+    }
+  }
+  walk(root, [], 0);
+  games.sort((a, b) => a.title.toLowerCase().localeCompare(b.title.toLowerCase()));
+  return games;
+}
+
+function ensureFolders(root) {
+  try {
+    fs.mkdirSync(root, { recursive: true });
+    const existing = new Set(fs.readdirSync(root).map((n) => n.toLowerCase()));
+    for (const c of DATA.CONSOLES) {
+      if (!existing.has(c.folder.toLowerCase())) fs.mkdirSync(path.join(root, c.folder), { recursive: true });
+    }
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function copyWithProgress(src, dest, onBytes) {
+  return new Promise((resolve, reject) => {
+    const rs = fs.createReadStream(src);
+    const ws = fs.createWriteStream(dest);
+    rs.on('data', (chunk) => onBytes(chunk.length));
+    rs.on('error', reject);
+    ws.on('error', reject);
+    ws.on('finish', resolve);
+    rs.pipe(ws);
+  });
+}
+
+// ---------- covers ----------
+const clean = (s) => s.replace(/[&*/:<>?\\|"`]/g, '_');
+async function getCover(consoleId, title) {
+  const c = DATA.CONSOLES.find((x) => x.id === consoleId);
+  if (!c || !c.thumbs.length) return null;
+  const dir = path.join(app.getPath('userData'), 'covers');
+  fs.mkdirSync(dir, { recursive: true });
+  const key = crypto.createHash('sha1').update(consoleId + '|' + title).digest('hex').slice(0, 16);
+  const hit = path.join(dir, key + '.png');
+  const miss = path.join(dir, key + '.none');
+  if (fs.existsSync(hit)) return pathToFileURL(hit).href;
+  if (fs.existsSync(miss)) return null;
+  const t = clean(title.replace(/_/g, ' ').trim());
+  const names = [t];
+  if (!t.includes('(')) names.push(`${t} (USA)`, `${t} (Europe)`, `${t} (USA, Europe)`, `${t} (World)`, `${t} (Japan)`);
+  let networkError = false;
+  for (const sys of c.thumbs) {
+    for (const name of names) {
+      try {
+        const url = `https://thumbnails.libretro.com/${encodeURIComponent(sys)}/Named_Boxarts/${encodeURIComponent(name)}.png`;
+        const res = await fetch(url);
+        if (res.ok) {
+          fs.writeFileSync(hit, Buffer.from(await res.arrayBuffer()));
+          return pathToFileURL(hit).href;
+        }
+      } catch (e) {
+        networkError = true;
+      }
+    }
+  }
+  if (!networkError) fs.writeFileSync(miss, '');
+  return null;
+}
+
+// ---------- emulators and apps ----------
+function detectEmulators(folder) {
+  const found = {};
+  let visited = 0;
+  const want = new Map();
+  for (const [id, emu] of Object.entries(DATA.EMULATORS)) for (const exe of emu.exes) want.set(exe.toLowerCase(), id);
+  function walk(dir, depth) {
+    if (depth > 5 || visited > 30000) return;
+    let entries = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return; }
+    for (const e of entries) {
+      visited++;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) { walk(full, depth + 1); continue; }
+      const id = want.get(e.name.toLowerCase());
+      if (id && !found[id]) found[id] = full;
+    }
+  }
+  walk(folder, 0);
+  return found;
+}
+
+// ---------- one-click installs (official release downloads) ----------
+const INSTALLERS = {
+  xenia: { repo: 'xenia-canary/xenia-canary-releases', match: /windows.*\.zip$/i, exclude: /linux|debug/i },
+  duckstation: { repo: 'stenzek/duckstation', match: /windows.*x64.*\.zip$/i, exclude: /arm|symbols|debug/i },
+  azahar: { repo: 'azahar-emu/azahar', match: /windows.*\.zip$/i, exclude: /arm|msys|debug|installer/i },
+  pcsx2: { repo: 'PCSX2/pcsx2', match: /windows-x64-Qt.*\.7z$/i, exclude: /arm|symbols|debug/i }
+};
+
+function extractArchive(archive, dest) {
+  return new Promise((resolve, reject) => {
+    const isZip = archive.toLowerCase().endsWith('.zip');
+    let cmd = 'tar';
+    let args = ['-xf', archive, '-C', dest];
+    if (isZip && process.platform === 'win32') {
+      cmd = 'powershell.exe';
+      const q = (s) => s.replace(/'/g, "''");
+      args = ['-NoProfile', '-Command', `Expand-Archive -LiteralPath '${q(archive)}' -DestinationPath '${q(dest)}' -Force`];
+    }
+    const p = spawn(cmd, args, { windowsHide: true });
+    p.on('error', reject);
+    p.on('close', (code) => (code === 0 ? resolve() : reject(new Error('could not unpack the download'))));
+  });
+}
+
+async function installEmulator(sender, id) {
+  const spec = INSTALLERS[id];
+  if (!spec) return { ok: false, error: 'No automatic download for this one. Use Get, then Browse.' };
+  try {
+    const rels = await (await fetch(`https://api.github.com/repos/${spec.repo}/releases?per_page=6`, {
+      headers: { 'User-Agent': 'SynapseGaming', Accept: 'application/vnd.github+json' }
+    })).json();
+    let asset = null;
+    for (const r of Array.isArray(rels) ? rels : []) {
+      asset = (r.assets || []).find((a) => spec.match.test(a.name) && !(spec.exclude && spec.exclude.test(a.name)));
+      if (asset) break;
+    }
+    if (!asset) return { ok: false, error: 'Could not find a Windows download. Use Get instead.' };
+
+    const dir = path.join(app.getPath('userData'), 'emulators', id);
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(dir, { recursive: true });
+    const archive = path.join(dir, asset.name);
+    const res = await fetch(asset.browser_download_url);
+    if (!res.ok) throw new Error('download failed (' + res.status + ')');
+    const total = Number(res.headers.get('content-length')) || asset.size || 1;
+    let done = 0;
+    const counter = new Transform({
+      transform(chunk, enc, cb) {
+        done += chunk.length;
+        sender.send('install:progress', { id, stage: 'download', fraction: Math.min(done / total, 1) });
+        cb(null, chunk);
+      }
+    });
+    await pipeline(Readable.fromWeb(res.body), counter, fs.createWriteStream(archive));
+
+    sender.send('install:progress', { id, stage: 'unpack', fraction: 1 });
+    await extractArchive(archive, dir);
+    try { fs.unlinkSync(archive); } catch (e) { /* ignore */ }
+    const found = detectEmulators(dir);
+    if (!found[id]) return { ok: false, error: 'Unpacked, but could not find the program. Use Browse.' };
+    const s = loadSettings();
+    saveSettings({ ...s, emulators: { ...s.emulators, [id]: found[id] } });
+    return { ok: true, path: found[id] };
+  } catch (e) {
+    return { ok: false, error: 'Install failed: ' + (e && e.message ? e.message : e) };
+  }
+}
+
+function psRemoteCandidates() {
+  const pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+  const pf = process.env.ProgramFiles || 'C:\\Program Files';
+  return [
+    path.join(pf86, 'Sony', 'PS Remote Play', 'RemotePlay.exe'),
+    path.join(pf86, 'PS Remote Play', 'RemotePlay.exe'),
+    path.join(pf, 'PS Remote Play', 'RemotePlay.exe')
+  ];
+}
+
+function steamRoots(s) {
+  const pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+  const pf = process.env.ProgramFiles || 'C:\\Program Files';
+  return [s.steamPath, path.join(pf86, 'Steam'), path.join(pf, 'Steam')].filter((p) => p && fs.existsSync(p));
+}
+
+function steamGames(s) {
+  const libs = new Set();
+  for (const root of steamRoots(s)) {
+    libs.add(root);
+    try {
+      const vdf = fs.readFileSync(path.join(root, 'steamapps', 'libraryfolders.vdf'), 'utf8');
+      for (const m of vdf.matchAll(/"path"\s+"([^"]+)"/g)) libs.add(m[1].replace(/\\\\/g, '\\'));
+    } catch (e) { /* no extra libraries */ }
+  }
+  const games = [];
+  const seen = new Set();
+  for (const lib of libs) {
+    const dir = path.join(lib, 'steamapps');
+    let files = [];
+    try { files = fs.readdirSync(dir); } catch (e) { continue; }
+    for (const f of files) {
+      if (!/^appmanifest_\d+\.acf$/.test(f)) continue;
+      try {
+        const txt = fs.readFileSync(path.join(dir, f), 'utf8');
+        const id = (txt.match(/"appid"\s+"(\d+)"/) || [])[1];
+        const name = (txt.match(/"name"\s+"([^"]+)"/) || [])[1];
+        if (!id || !name || seen.has(id) || id === '228980' || /Steamworks Common|Proton|Steam Linux Runtime/i.test(name)) continue;
+        seen.add(id);
+        games.push({ appid: id, name });
+      } catch (e) { /* skip */ }
+    }
+  }
+  games.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+  return games;
+}
+
+// ---------- windows ----------
+const EDGE_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0';
+
+function openCloud(url) {
+  const w = new BrowserWindow({
+    width: 1280, height: 800, backgroundColor: '#000000', autoHideMenuBar: true,
+    title: 'Synapse Gaming Cloud', webPreferences: { partition: 'persist:synapse-cloud' }
+  });
+  w.webContents.setUserAgent(EDGE_UA);
+  w.webContents.session.setPermissionRequestHandler((wc, permission, cb) =>
+    cb(['media', 'fullscreen', 'pointerLock', 'clipboard-sanitized-write'].includes(permission)));
+  w.loadURL(url);
+}
+
+// Opens the built-in retro player (EmulatorJS) in its own window
+function openPlayer(c, gamePath, title) {
+  const token = String(++romCounter);
+  romTokens.set(token, gamePath);
+  const theme = DATA.THEMES.find((t) => t.id === loadSettings().theme) || DATA.THEMES[0];
+  const w = new BrowserWindow({
+    width: 1100, height: 760, backgroundColor: '#000000', autoHideMenuBar: true, title,
+    icon: path.join(__dirname, 'src', 'icon.png'),
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true }
+  });
+  w.loadFile(path.join(__dirname, 'src', 'player.html'), {
+    query: {
+      core: c.ejs,
+      url: `synapse-rom://rom/${token}/${encodeURIComponent(path.basename(gamePath))}`,
+      title,
+      color: theme.accent
+    }
+  });
+  w.on('closed', () => romTokens.delete(token));
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1240, height: 780, minWidth: 900, minHeight: 600, backgroundColor: '#0A0A0F',
+    title: 'Synapse Gaming', autoHideMenuBar: true,
+    icon: path.join(__dirname, 'src', 'icon.png'),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false }
+  });
+  win.loadFile(path.join(__dirname, 'src', 'index.html'));
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https:/.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+}
+
+// ---------- IPC ----------
+ipcMain.handle('settings:get', () => loadSettings());
+ipcMain.handle('settings:set', (_e, patch) => {
+  const s = loadSettings();
+  const next = { ...s, ...patch, emulators: { ...s.emulators, ...(patch.emulators || {}) } };
+  for (const k of Object.keys(next.emulators)) if (!next.emulators[k]) delete next.emulators[k];
+  saveSettings(next);
+  return next;
+});
+ipcMain.handle('dialog:folder', async () => {
+  const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] });
+  return r.canceled ? null : r.filePaths[0];
+});
+ipcMain.handle('dialog:files', async () => {
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'] });
+  return r.canceled ? [] : r.filePaths;
+});
+ipcMain.handle('dialog:exe', async () => {
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Programs', extensions: ['exe'] }] });
+  return r.canceled ? null : r.filePaths[0];
+});
+ipcMain.handle('lib:ensure', (_e, root) => ensureFolders(root));
+ipcMain.handle('lib:scan', (_e, root) => (root ? scanLibrary(root) : []));
+ipcMain.handle('lib:import', async (e, { root, consoleId, files }) => {
+  const c = DATA.CONSOLES.find((x) => x.id === consoleId);
+  const dir = path.join(root, c.folder);
+  fs.mkdirSync(dir, { recursive: true });
+  let copied = 0, skipped = 0, failed = 0;
+  for (let i = 0; i < files.length; i++) {
+    const src = files[i];
+    const name = path.basename(src);
+    const dest = path.join(dir, name);
+    if (fs.existsSync(dest)) { skipped++; continue; }
+    let total = 1;
+    try { total = Math.max(fs.statSync(src).size, 1); } catch (err) { /* ignore */ }
+    let done = 0, last = -1;
+    try {
+      await copyWithProgress(src, dest, (n) => {
+        done += n;
+        const pct = Math.floor((done * 100) / total);
+        if (pct !== last) {
+          last = pct;
+          e.sender.send('import:progress', { name, index: i, total: files.length, fraction: done / total });
+        }
+      });
+      copied++;
+    } catch (err) {
+      failed++;
+      try { fs.unlinkSync(dest); } catch (e2) { /* ignore */ }
+    }
+  }
+  return { copied, skipped, failed };
+});
+ipcMain.handle('game:launch', (_e, { consoleId, gamePath, title }) => {
+  const c = DATA.CONSOLES.find((x) => x.id === consoleId);
+  if (!c) return { ok: false, error: 'unknown' };
+  if (c.ejs && loadSettings().builtin !== false) {
+    openPlayer(c, gamePath, title || path.basename(gamePath));
+    return { ok: true, builtin: true };
+  }
+  if (!c.emu) {
+    return shell.openPath(gamePath).then((err) => (err ? { ok: false, error: err } : { ok: true }));
+  }
+  const s = loadSettings();
+  const emu = DATA.EMULATORS[c.emu];
+  const exe = s.emulators[c.emu];
+  if (!exe || !fs.existsSync(exe)) return { ok: false, error: 'needs-emulator', emu: c.emu };
+  let args = emu.args.map((a) => a.replace('{game}', gamePath));
+  if (c.emu === 'retroarch') {
+    const core = path.join(path.dirname(exe), 'cores', `${c.core}_libretro.dll`);
+    if (!fs.existsSync(core)) return { ok: false, error: 'needs-core', core: c.core };
+    args = ['-L', core, gamePath, '-f'];
+  }
+  try {
+    const child = spawn(exe, args, { detached: true, stdio: 'ignore', cwd: path.dirname(exe) });
+    child.on('error', () => {});
+    child.unref();
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: String(err) };
+  }
+});
+ipcMain.handle('app:open', (_e, id) => {
+  const s = loadSettings();
+  let exe = s.emulators[id];
+  if (!exe && id === 'psremote') exe = psRemoteCandidates().find((p) => fs.existsSync(p));
+  if (exe && fs.existsSync(exe)) {
+    const child = spawn(exe, [], { detached: true, stdio: 'ignore', cwd: path.dirname(exe) });
+    child.on('error', () => {});
+    child.unref();
+    return { ok: true };
+  }
+  return { ok: false, url: DATA.EMULATORS[id] && DATA.EMULATORS[id].url };
+});
+ipcMain.handle('steam:games', () => steamGames(loadSettings()));
+ipcMain.handle('steam:launch', (_e, appid) => shell.openExternal('steam://rungameid/' + String(appid).replace(/\D/g, '')));
+ipcMain.handle('steam:open', () => shell.openExternal('steam://open/main'));
+ipcMain.handle('emu:install', (e, id) => installEmulator(e.sender, id));
+ipcMain.handle('emu:detect', (_e, folder) => detectEmulators(folder));
+ipcMain.handle('cover:get', (_e, { consoleId, title }) => getCover(consoleId, title));
+ipcMain.handle('web:external', (_e, url) => (/^https:\/\//.test(url) ? shell.openExternal(url) : null));
+ipcMain.handle('web:cloud', (_e, url) => { if (/^https:\/\/www\.xbox\.com\//.test(url)) openCloud(url); });
+ipcMain.handle('shell:path', (_e, p) => shell.openPath(p));
+
+// ---------- start ----------
+app.whenReady().then(() => {
+  protocol.handle('synapse-rom', async (req) => {
+    const token = new URL(req.url).pathname.split('/')[1];
+    const file = romTokens.get(token);
+    if (!file) return new Response('Not found', { status: 404 });
+    const r = await net.fetch(pathToFileURL(file).href);
+    const headers = new Headers(r.headers);
+    headers.set('Access-Control-Allow-Origin', '*');
+    return new Response(r.body, { status: r.status, headers });
+  });
+  Menu.setApplicationMenu(null);
+  createWindow();
+
+  // Test hook: SYNAPSE_SHOT=<folder> saves screenshots of the splash and each tab, then quits.
+  if (process.env.SYNAPSE_SHOT) {
+    const out = process.env.SYNAPSE_SHOT;
+    fs.mkdirSync(out, { recursive: true });
+    const shot = async (name) => {
+      const img = await win.webContents.capturePage();
+      fs.writeFileSync(path.join(out, name + '.png'), img.toPNG());
+    };
+    win.webContents.once('did-finish-load', async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      await wait(1000); await shot('splash-1');
+      await wait(1100); await shot('splash-2');
+      await wait(1000); await shot('splash-3');
+      await wait(2200);
+      for (const tab of ['library', 'consoles', 'cloud', 'emulators', 'settings']) {
+        await win.webContents.executeJavaScript(`window.__go && window.__go('${tab}')`);
+        await wait(900);
+        await shot(tab);
+      }
+      app.quit();
+    });
+  }
+});
+app.on('window-all-closed', () => app.quit());

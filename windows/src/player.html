@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Synapse Gaming</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    #game { width: 100%; height: 100%; }
+    #note { position: fixed; inset: 0; display: none; place-items: center; text-align: center; color: #9AA3B5;
+      font-family: "Segoe UI", system-ui, sans-serif; padding: 30px; }
+  </style>
+</head>
+<body>
+  <div id="game"></div>
+  <div id="note">Could not load the player. The built-in player needs an internet connection the first time.</div>
+  <script>
+    // Retro consoles run in EmulatorJS (https://emulatorjs.org). Game files are read from your disk.
+    const q = new URLSearchParams(location.search);
+    window.EJS_player = '#game';
+    window.EJS_core = q.get('core');
+    window.EJS_gameUrl = q.get('url');
+    window.EJS_gameName = q.get('title') || 'Game';
+    window.EJS_color = q.get('color') || '#00F0FF';
+    window.EJS_pathtodata = 'https://cdn.emulatorjs.org/stable/data/';
+    window.EJS_startOnLoaded = true;
+    document.title = window.EJS_gameName;
+  </script>
+  <script src="https://cdn.emulatorjs.org/stable/data/loader.js"
+          onerror="document.getElementById('note').style.display='grid'"></script>
+</body>
+</html>

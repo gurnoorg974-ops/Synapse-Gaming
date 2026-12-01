@@ -4,7 +4,7 @@
 
 A modern, cyberpunk-styled game hub for Android. Keep all your games in one place, play retro consoles right inside the app, and jump into cloud and PC streaming, without juggling a pile of separate apps.
 
-> Early project. Built for Snapdragon phones (arm64), sideloaded as an APK.
+> Early project. Built for Snapdragon phones (arm64), sideloaded as an APK. Also runs on computer Android emulators such as BlueStacks and LDPlayer (x86_64), with keyboard controls.
 
 ## Features
 
@@ -33,6 +33,10 @@ A modern, cyberpunk-styled game hub for Android. Keep all your games in one plac
 **Cloud and streaming**
 - **Xbox Cloud Gaming** runs built in, in an embedded browser (needs a Microsoft account and Game Pass for most games)
 - **PlayStation Remote Play**, **Steam Link**, **GameNative**, and **Winlator** are detected and opened from one screen
+
+## Windows version
+
+The `windows/` folder has a PC version of Synapse (Electron). It plays retro consoles inside the app, installs Xenia Canary, PCSX2, DuckStation and Azahar with one click, launches Dolphin and PPSSPP, runs Windows games, and shows your Steam library. Build it from **Actions > Build Windows exe** (see `windows/README.md`).
 
 ## Look and feel
 

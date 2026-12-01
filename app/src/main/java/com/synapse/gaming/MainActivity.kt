@@ -375,6 +375,7 @@ fun SettingsScreen(count: Int, onPick: () -> Unit, onRescan: () -> Unit) {
         AutosaveCard()
         GraphicsCard()
         TouchCard()
+        KeyboardCard()
         Xbox360TipsCard()
         Card(colors = CardDefaults.cardColors(containerColor = SynCard), border = androidx.compose.foundation.BorderStroke(1.dp, SynGlassRim), shape = GxShape) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

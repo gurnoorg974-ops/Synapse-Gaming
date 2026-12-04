@@ -201,6 +201,20 @@ fun GraphicsCard() {
                 "For games that play inside Synapse. Applies the next time you start a game.",
                 color = SynMuted, style = MaterialTheme.typography.labelMedium
             )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    Triple("Performance", "default" to "1", "off"),
+                    Triple("Balanced", "sharp" to "2", "off"),
+                    Triple("Maximum", "sharp" to "4", "4x")
+                ).forEach { (label, fr, t) ->
+                    OutlinedButton(onClick = {
+                        filter = fr.first
+                        res = fr.second
+                        tex = t
+                        prefs.edit().putString("g_filter", filter).putString("g_res", res).putString("g_tex", tex).apply()
+                    }) { Text(label) }
+                }
+            }
             Text("Screen filter")
             ChoiceRow(
                 listOf("default" to "Default", "sharp" to "Sharp", "crt" to "CRT", "lcd" to "LCD"), filter

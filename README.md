@@ -25,7 +25,7 @@ A modern, cyberpunk-styled game hub for Android. Keep all your games in one plac
 
 - On-screen controls (analog stick and PlayStation-style buttons for PSP and PS1), plus physical controller support
 - **Autosave**: leave a game and it resumes right where you stopped
-- **Graphics settings**: screen filters (Sharp, CRT, LCD), higher render resolution for PSP and N64, and texture upscaling for PSP
+- **Graphics settings**: Performance, Balanced and Maximum presets, screen filters (Sharp, CRT, LCD), higher render resolution for PSP and N64, and texture upscaling for PSP
 - **Touch controls** you can resize, fade, and turn off, with vibration on press and touch-screen input for DS and 3DS
 - **Lab tab** for experimental built-in emulators (GameCube, Wii, PS2, 3DS) that you can switch on and test
 - Emulator cores download once on first use, so the APK stays small

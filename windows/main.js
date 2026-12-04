@@ -156,23 +156,41 @@ function detectEmulators(folder) {
   return found;
 }
 
-// ---------- one-click installs (official release downloads) ----------
+// ---------- one-click installs (official downloads) ----------
+// repo: newest matching file from the project's GitHub releases. page: link found on the official download page.
 const INSTALLERS = {
-  xenia: { repo: 'xenia-canary/xenia-canary-releases', match: /windows.*\.zip$/i, exclude: /linux|debug/i },
-  duckstation: { repo: 'stenzek/duckstation', match: /windows.*x64.*\.zip$/i, exclude: /arm|symbols|debug/i },
-  azahar: { repo: 'azahar-emu/azahar', match: /windows.*\.zip$/i, exclude: /arm|msys|debug|installer/i },
-  pcsx2: { repo: 'PCSX2/pcsx2', match: /windows-x64-Qt.*\.7z$/i, exclude: /arm|symbols|debug/i }
+  xenia: { repo: 'xenia-canary/xenia-canary-releases', match: /windows.*\.zip$/i, exclude: /linux|debug/i, portable: true },
+  duckstation: { repo: 'stenzek/duckstation', match: /windows.*x64.*\.zip$/i, exclude: /arm|symbols|debug/i, portable: true },
+  azahar: { repo: 'azahar-emu/azahar', match: /windows.*\.zip$/i, exclude: /arm|msys|debug|installer/i, userDir: true },
+  pcsx2: { repo: 'PCSX2/pcsx2', match: /windows-x64-Qt.*\.7z$/i, exclude: /arm|symbols|debug/i, portable: true },
+  dolphin: { page: 'https://dolphin-emu.org/download/', link: /https?:\/\/dl\.dolphin-emu\.org\/[^"'\s<>]+x64\.7z/gi, prefer: '/releases/', portable: true },
+  ppsspp: { page: 'https://www.ppsspp.org/download', link: /(?:https?:\/\/www\.ppsspp\.org)?\/files\/[^"'\s<>]+ppsspp_win\.zip/gi, base: 'https://www.ppsspp.org' }
 };
+
+function sevenZipPath() {
+  try {
+    let p = require('7zip-bin').path7za;
+    if (p.includes('app.asar')) p = p.replace('app.asar', 'app.asar.unpacked');
+    return fs.existsSync(p) ? p : null;
+  } catch (e) {
+    return null;
+  }
+}
 
 function extractArchive(archive, dest) {
   return new Promise((resolve, reject) => {
-    const isZip = archive.toLowerCase().endsWith('.zip');
-    let cmd = 'tar';
-    let args = ['-xf', archive, '-C', dest];
-    if (isZip && process.platform === 'win32') {
-      cmd = 'powershell.exe';
+    const sz = sevenZipPath();
+    let cmd, args;
+    if (sz) {
+      cmd = sz;
+      args = ['x', archive, `-o${dest}`, '-y'];
+    } else if (archive.toLowerCase().endsWith('.zip') && process.platform === 'win32') {
       const q = (s) => s.replace(/'/g, "''");
+      cmd = 'powershell.exe';
       args = ['-NoProfile', '-Command', `Expand-Archive -LiteralPath '${q(archive)}' -DestinationPath '${q(dest)}' -Force`];
+    } else {
+      cmd = 'tar';
+      args = ['-xf', archive, '-C', dest];
     }
     const p = spawn(cmd, args, { windowsHide: true });
     p.on('error', reject);
@@ -180,25 +198,38 @@ function extractArchive(archive, dest) {
   });
 }
 
+// Finds the file to download: from GitHub releases, or from the official download page
+async function resolveDownload(spec) {
+  if (spec.repo) {
+    const rels = await (await fetch(`https://api.github.com/repos/${spec.repo}/releases?per_page=6`, {
+      headers: { 'User-Agent': 'SynapseGaming', Accept: 'application/vnd.github+json' }
+    })).json();
+    for (const r of Array.isArray(rels) ? rels : []) {
+      const a = (r.assets || []).find((x) => spec.match.test(x.name) && !(spec.exclude && spec.exclude.test(x.name)));
+      if (a) return { url: a.browser_download_url, name: a.name, size: a.size };
+    }
+    return null;
+  }
+  const html = await (await fetch(spec.page, { headers: { 'User-Agent': 'Mozilla/5.0 SynapseGaming' } })).text();
+  const links = [...html.matchAll(spec.link)].map((m) => m[0]);
+  if (!links.length) return null;
+  let url = (spec.prefer && links.find((l) => l.includes(spec.prefer))) || links[0];
+  if (url.startsWith('/')) url = (spec.base || '') + url;
+  return { url, name: decodeURIComponent(url.split('/').pop()), size: 0 };
+}
+
 async function installEmulator(sender, id) {
   const spec = INSTALLERS[id];
   if (!spec) return { ok: false, error: 'No automatic download for this one. Use Get, then Browse.' };
   try {
-    const rels = await (await fetch(`https://api.github.com/repos/${spec.repo}/releases?per_page=6`, {
-      headers: { 'User-Agent': 'SynapseGaming', Accept: 'application/vnd.github+json' }
-    })).json();
-    let asset = null;
-    for (const r of Array.isArray(rels) ? rels : []) {
-      asset = (r.assets || []).find((a) => spec.match.test(a.name) && !(spec.exclude && spec.exclude.test(a.name)));
-      if (asset) break;
-    }
-    if (!asset) return { ok: false, error: 'Could not find a Windows download. Use Get instead.' };
+    const asset = await resolveDownload(spec);
+    if (!asset) return { ok: false, error: 'Could not find the download. Use Get instead.' };
 
     const dir = path.join(app.getPath('userData'), 'emulators', id);
     fs.rmSync(dir, { recursive: true, force: true });
     fs.mkdirSync(dir, { recursive: true });
     const archive = path.join(dir, asset.name);
-    const res = await fetch(asset.browser_download_url);
+    const res = await fetch(asset.url);
     if (!res.ok) throw new Error('download failed (' + res.status + ')');
     const total = Number(res.headers.get('content-length')) || asset.size || 1;
     let done = 0;
@@ -216,12 +247,59 @@ async function installEmulator(sender, id) {
     try { fs.unlinkSync(archive); } catch (e) { /* ignore */ }
     const found = detectEmulators(dir);
     if (!found[id]) return { ok: false, error: 'Unpacked, but could not find the program. Use Browse.' };
+    const exeDir = path.dirname(found[id]);
+    // Keep each emulator's settings and saves inside its own folder
+    try {
+      if (spec.portable) fs.writeFileSync(path.join(exeDir, 'portable.txt'), '');
+      if (spec.userDir) fs.mkdirSync(path.join(exeDir, 'user'), { recursive: true });
+    } catch (e) { /* ignore */ }
     const s = loadSettings();
     saveSettings({ ...s, emulators: { ...s.emulators, [id]: found[id] } });
     return { ok: true, path: found[id] };
   } catch (e) {
     return { ok: false, error: 'Install failed: ' + (e && e.message ? e.message : e) };
   }
+}
+
+// ---------- Xenia Canary graphics settings (FSR, resolution scale, vsync) ----------
+const XENIA_KEYS = ['draw_resolution_scale_x', 'draw_resolution_scale_y', 'postprocess_scaling_and_sharpening', 'postprocess_antialiasing', 'vsync'];
+
+function xeniaConfigFile(s) {
+  const cands = [];
+  const exe = s.emulators.xenia;
+  if (exe) {
+    const d = path.dirname(exe);
+    cands.push(path.join(d, 'xenia-canary.config.toml'), path.join(d, 'xenia.config.toml'));
+  }
+  try {
+    const docs = app.getPath('documents');
+    cands.push(path.join(docs, 'Xenia', 'xenia-canary.config.toml'), path.join(docs, 'Xenia', 'xenia.config.toml'));
+  } catch (e) { /* no documents folder */ }
+  return cands.find((f) => fs.existsSync(f)) || null;
+}
+
+function readToml(file, keys) {
+  const txt = fs.readFileSync(file, 'utf8');
+  const out = {};
+  for (const k of keys) {
+    const m = txt.match(new RegExp('^\\s*' + k + '\\s*=\\s*([^#\\r\\n]*)', 'm'));
+    if (m) out[k] = m[1].trim().replace(/^"|"$/g, '');
+  }
+  return out;
+}
+
+// Changes existing "key = value" lines only, so comments and everything else stay as they are
+function writeToml(file, values) {
+  let txt = fs.readFileSync(file, 'utf8');
+  const missing = [];
+  for (const [k, v] of Object.entries(values)) {
+    const re = new RegExp('^(\\s*' + k + '\\s*=\\s*)[^#\\r\\n]*', 'm');
+    const val = typeof v === 'string' ? `"${v}"` : String(v);
+    if (re.test(txt)) txt = txt.replace(re, (m, pre) => pre + val + ' ');
+    else missing.push(k);
+  }
+  fs.writeFileSync(file, txt);
+  return missing;
 }
 
 function psRemoteCandidates() {
@@ -417,6 +495,37 @@ ipcMain.handle('app:open', (_e, id) => {
 ipcMain.handle('steam:games', () => steamGames(loadSettings()));
 ipcMain.handle('steam:launch', (_e, appid) => shell.openExternal('steam://rungameid/' + String(appid).replace(/\D/g, '')));
 ipcMain.handle('steam:open', () => shell.openExternal('steam://open/main'));
+ipcMain.handle('gpu:info', async () => {
+  try {
+    const info = await app.getGPUInfo('complete');
+    const devs = info.gpuDevice || [];
+    const dev = devs.find((d) => d.active) || devs[0] || {};
+    const vendor = dev.vendorId === 0x10de ? 'nvidia' : dev.vendorId === 0x1002 ? 'amd' : dev.vendorId === 0x8086 ? 'intel' : 'unknown';
+    const aux = info.auxAttributes || {};
+    let name = String(aux.glRenderer || aux.gl_renderer || '');
+    const m = name.match(/NVIDIA GeForce [^,)]+|AMD Radeon[^,)]+|Intel[^,)]+/i);
+    if (m) name = m[0].trim();
+    const rtx = (name.match(/RTX\s*(\d{2})\d{2}/i) || [])[1];
+    return { vendor, name, rtx: rtx ? Number(rtx) : null };
+  } catch (e) {
+    return { vendor: 'unknown', name: '', rtx: null };
+  }
+});
+ipcMain.handle('xenia:get', () => {
+  const file = xeniaConfigFile(loadSettings());
+  return file ? { file, values: readToml(file, XENIA_KEYS) } : { file: null, values: {} };
+});
+ipcMain.handle('xenia:set', (_e, values) => {
+  const file = xeniaConfigFile(loadSettings());
+  if (!file) return { ok: false };
+  try {
+    const clean = {};
+    for (const k of XENIA_KEYS) if (k in values) clean[k] = values[k];
+    return { ok: true, file, missing: writeToml(file, clean) };
+  } catch (e) {
+    return { ok: false };
+  }
+});
 ipcMain.handle('emu:install', (e, id) => installEmulator(e.sender, id));
 ipcMain.handle('emu:detect', (_e, folder) => detectEmulators(folder));
 ipcMain.handle('cover:get', (_e, { consoleId, title }) => getCover(consoleId, title));

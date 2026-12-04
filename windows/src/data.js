@@ -24,8 +24,8 @@
   const EMULATORS = {
     xenia: { install: true, name: 'Xenia Canary', exes: ['xenia_canary.exe', 'xenia.exe'], args: ['{game}'], url: 'https://github.com/xenia-canary/xenia-canary-releases', note: 'Xbox 360' },
     pcsx2: { install: true, name: 'PCSX2', exes: ['pcsx2-qt.exe'], args: ['-batch', '--', '{game}'], url: 'https://pcsx2.net', note: 'PS2' },
-    dolphin: { name: 'Dolphin', exes: ['Dolphin.exe'], args: ['-b', '-e', '{game}'], url: 'https://dolphin-emu.org', note: 'GameCube and Wii' },
-    ppsspp: { name: 'PPSSPP', exes: ['PPSSPPWindows64.exe', 'PPSSPPWindows.exe'], args: ['{game}'], url: 'https://www.ppsspp.org', note: 'PSP' },
+    dolphin: { install: true, name: 'Dolphin', exes: ['Dolphin.exe'], args: ['-b', '-e', '{game}'], url: 'https://dolphin-emu.org', note: 'GameCube and Wii' },
+    ppsspp: { install: true, name: 'PPSSPP', exes: ['PPSSPPWindows64.exe', 'PPSSPPWindows.exe'], args: ['{game}'], url: 'https://www.ppsspp.org', note: 'PSP' },
     azahar: { install: true, name: 'Azahar', exes: ['azahar.exe', 'azahar-qt.exe', 'citra-qt.exe'], args: ['{game}'], url: 'https://azahar-emu.org', note: '3DS' },
     duckstation: { install: true, name: 'DuckStation', exes: ['duckstation-qt-x64-ReleaseLTCG.exe', 'duckstation-nogui-x64-ReleaseLTCG.exe'], args: ['-batch', '-fullscreen', '--', '{game}'], url: 'https://www.duckstation.org', note: 'PS1' },
     retroarch: { name: 'RetroArch', exes: ['retroarch.exe'], args: [], url: 'https://www.retroarch.com', note: 'Optional. Only used for N64, NES, SNES, Game Boy, GBA, Genesis and DS when the built-in player is turned off (needs the matching cores)' },

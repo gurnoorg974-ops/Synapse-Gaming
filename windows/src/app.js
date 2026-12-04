@@ -121,6 +121,24 @@
     toast('Could not start the game');
   }
 
+  let installingAll = false;
+  async function installAll() {
+    if (installingAll) return;
+    installingAll = true;
+    const ids = Object.entries(EMULATORS).filter(([, e]) => e.install).map(([id]) => id);
+    let ok = 0;
+    const failed = [];
+    for (const id of ids) {
+      toast(`Installing ${EMULATORS[id].name}...`);
+      const r = await api.installEmulator(id);
+      if (r.ok) ok++; else failed.push(EMULATORS[id].name);
+    }
+    installingAll = false;
+    state.settings = await api.getSettings();
+    render();
+    toast(failed.length ? `Installed ${ok}. Could not install: ${failed.join(', ')}. Use Get for those.` : 'All emulators are ready');
+  }
+
   async function installEmu(id) {
     const r = await api.installEmulator(id);
     state.settings = await api.getSettings();
@@ -256,6 +274,101 @@
       steamHost);
   }
 
+  // Xbox 360 graphics: FSR upscaling, resolution scale, anti-aliasing, frame rate unlock
+  function xeniaCard() {
+    const title = h('h2', {}, 'Xbox 360 graphics (Xenia Canary)');
+    const host = h('div', { class: 'card' }, title, h('p', { class: 'muted' }, 'Loading...'));
+    api.xeniaGet().then((r) => {
+      if (!r.file) {
+        host.replaceChildren(title, h('p', { class: 'muted' }, 'Start Xenia Canary once so it creates its settings file, then come back here. Use Install or Browse above first if you have not set it up.'));
+        return;
+      }
+      const v = r.values;
+      const cur = {
+        sx: parseInt(v.draw_resolution_scale_x || '1', 10) || 1,
+        sy: parseInt(v.draw_resolution_scale_y || '1', 10) || 1,
+        up: v.postprocess_scaling_and_sharpening || '',
+        aa: v.postprocess_antialiasing || '',
+        vsync: v.vsync !== 'false'
+      };
+      const push = async (patch) => {
+        Object.assign(cur, patch);
+        const res = await api.xeniaSet({
+          draw_resolution_scale_x: cur.sx, draw_resolution_scale_y: cur.sy,
+          postprocess_scaling_and_sharpening: cur.up, postprocess_antialiasing: cur.aa, vsync: cur.vsync
+        });
+        toast(res.ok ? 'Saved. Applies the next time you start Xenia.' : 'Could not save the settings');
+        draw();
+      };
+      const chips = (options, isOn, pick) => h('div', { class: 'chips' },
+        options.map(([val, label]) => h('button', { class: 'chip' + (isOn(val) ? ' on' : ''), onclick: () => pick(val) }, label)));
+      const preset = (label, patch) => h('button', { class: 'btn small', onclick: () => push(patch) }, label);
+      function draw() {
+        host.replaceChildren(
+          title,
+          h('p', { class: 'muted' }, 'Upscaling and frame rate. Applies the next time you start Xenia.'),
+          h('div', { class: 'row wrap', style: 'margin-bottom:14px' },
+            preset('Performance', { sx: 1, sy: 1, up: '', aa: '', vsync: true }),
+            preset('Balanced (FSR)', { sx: 1, sy: 1, up: 'fsr', aa: 'fxaa', vsync: true }),
+            preset('Maximum', { sx: 2, sy: 2, up: 'fsr', aa: 'fxaa_extreme', vsync: true }),
+            preset('FPS boost', { sx: 1, sy: 1, up: 'fsr', aa: 'fxaa', vsync: false })),
+          h('div', { class: 'status muted' }, 'Render resolution'),
+          chips([['1x1', 'Native'], ['1x2', '1x2'], ['2x1', '2x1'], ['2x2', '2x2'], ['3x3', '3x3']],
+            (val) => val === `${cur.sx}x${cur.sy}`, (val) => { const [x, y] = val.split('x').map(Number); push({ sx: x, sy: y }); }),
+          h('div', { class: 'status muted' }, 'Upscaler'),
+          chips([['', 'Off'], ['fsr', 'AMD FSR'], ['cas', 'Sharpen (CAS)']], (val) => val === cur.up, (val) => push({ up: val })),
+          h('div', { class: 'status muted' }, 'Anti-aliasing'),
+          chips([['', 'Off'], ['fxaa', 'FXAA'], ['fxaa_extreme', 'FXAA Extreme']], (val) => val === cur.aa, (val) => push({ aa: val })),
+          h('div', { class: 'status muted' }, 'Frame rate'),
+          chips([['on', 'Locked (vsync)'], ['off', 'Unlocked (FPS boost)']], (val) => (val === 'on') === cur.vsync, (val) => push({ vsync: val === 'on' })),
+          h('p', { class: 'muted status', style: 'margin:0' }, 'Higher render resolutions can cause glitches in some games, and an unlocked frame rate can make some games run too fast. NVIDIA DLSS cannot be used with emulators.'));
+      }
+      draw();
+    });
+    return host;
+  }
+
+  // NVIDIA / AMD frame generation and upscaling that works on top of any emulator
+  function boostCard() {
+    const title = h('h2', {}, 'RTX and GPU boost');
+    const host = h('div', { class: 'card' }, title, h('p', { class: 'muted' }, 'Checking your graphics card...'));
+    const em = state.settings.emulators;
+    const copyBtns = () => Object.entries(em).filter(([, p]) => p).map(([id, p]) =>
+      h('button', { class: 'btn small', onclick: () => { navigator.clipboard.writeText(p); toast(`Copied the ${EMULATORS[id].name} path`); } }, `Copy ${EMULATORS[id].name} path`));
+    api.gpuInfo().then((g) => {
+      const steps = (list) => h('div', {}, list.map((t, i) => h('div', { class: 'status', style: 'margin:3px 0' }, `${i + 1}.  ${t}`)));
+      const lossless = h('button', { class: 'btn', onclick: () => api.openExternal('https://store.steampowered.com/app/993090/Lossless_Scaling/') }, 'Lossless Scaling on Steam');
+      let body;
+      if (g.vendor === 'nvidia' && g.rtx && g.rtx >= 40) {
+        body = [
+          h('p', { class: 'muted' }, `${g.name || 'NVIDIA GeForce RTX'} detected. DLSS itself only works in games that add it, so emulators cannot use it. NVIDIA Smooth Motion is the driver-level AI frame generation that works with any DirectX 11, DirectX 12 or Vulkan program, including emulators.`),
+          steps(['Install the NVIDIA app and the latest Game Ready driver.',
+            'In the NVIDIA app go to Graphics > Program settings and add your emulator (copy its path below).',
+            'Scroll to Driver Settings and turn on Smooth Motion.',
+            'Start your game from Synapse. Frames are added in between, so it adds a little input delay.']),
+          h('div', { class: 'row wrap', style: 'margin-top:12px' }, h('button', { class: 'btn primary', onclick: () => api.openExternal('https://www.nvidia.com/en-us/software/nvidia-app/') }, 'Get the NVIDIA app'), ...copyBtns())
+        ];
+      } else if (g.vendor === 'nvidia') {
+        body = [
+          h('p', { class: 'muted' }, `${g.name || 'NVIDIA graphics card'} detected. DLSS only works in games that include it, so emulators cannot use it. NVIDIA's Smooth Motion frame generation is for RTX 40 and 50 series cards. On yours, use AMD FSR in Xenia (above) or Lossless Scaling.`),
+          h('div', { class: 'row wrap' }, lossless)
+        ];
+      } else if (g.vendor === 'amd') {
+        body = [
+          h('p', { class: 'muted' }, `${g.name || 'AMD Radeon'} detected. AMD Fluid Motion Frames (AFMF) in the Adrenalin software adds frames in any game, including Vulkan emulators. Turn it on in Adrenalin, then use AMD FSR in Xenia (above) for upscaling.`),
+          h('div', { class: 'row wrap' }, lossless)
+        ];
+      } else {
+        body = [
+          h('p', { class: 'muted' }, 'NVIDIA RTX 40 and 50 cards can use Smooth Motion in the NVIDIA app, and AMD cards can use Fluid Motion Frames in Adrenalin. DLSS itself only works in games that include it. A paid Steam app called Lossless Scaling adds upscaling and frame generation to any windowed game.'),
+          h('div', { class: 'row wrap' }, lossless)
+        ];
+      }
+      host.replaceChildren(title, ...body);
+    });
+    return host;
+  }
+
   function emulatorsPage() {
     const em = state.settings.emulators;
     return h('div', {},
@@ -269,6 +382,11 @@
           toast(n ? `Found ${n} emulator${n > 1 ? 's' : ''}` : 'No emulators found in that folder');
           render();
         } }, 'Find emulators in a folder')),
+      h('div', { class: 'card row' },
+        h('div', { class: 'grow' }, h('h2', {}, 'Install everything'),
+          h('div', { class: 'muted status' }, 'Downloads Xenia Canary, PCSX2, Dolphin, PPSSPP, DuckStation and Azahar from their official sites into Synapse\'s own folder. No separate installers, and each keeps its settings in its own folder.')),
+        h('button', { class: 'btn primary', onclick: installAll }, 'Install all')),
+      xeniaCard(),
       Object.entries(EMULATORS).map(([id, e]) =>
         h('div', { class: 'card row' },
           h('div', { class: 'grow' }, h('h2', {}, e.name), h('div', { class: 'muted status' }, e.note),
@@ -277,7 +395,8 @@
             e.install && h('button', { class: 'btn small primary', onclick: () => installEmu(id) }, em[id] ? 'Reinstall' : 'Install'),
             h('button', { class: 'btn small' + (e.install ? '' : ' primary'), onclick: async () => { const p = await api.pickExe(); if (p) { await save({ emulators: { [id]: p } }); render(); } } }, 'Browse'),
             h('button', { class: 'btn small', onclick: () => api.openExternal(e.url) }, 'Get'),
-            em[id] && h('button', { class: 'btn small', onclick: async () => { await save({ emulators: { [id]: null } }); render(); } }, 'Clear')))));
+            em[id] && h('button', { class: 'btn small', onclick: async () => { await save({ emulators: { [id]: null } }); render(); } }, 'Clear')))),
+      boostCard());
   }
 
   function settingsPage() {

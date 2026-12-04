@@ -9,7 +9,9 @@ The Windows version of Synapse Gaming: one library for all your games, with the 
 - **+ Add games** copies files into the right console folder for you
 - Poster-style game cards with box art (downloaded automatically and cached)
 - **Built-in retro player**: NES, SNES, Game Boy, GBA, Genesis, N64 and DS games play inside Synapse (powered by [EmulatorJS](https://emulatorjs.org)). Needs internet the first time. Controllers and the keyboard work.
-- **One-click installs**: Xenia Canary (Xbox 360), PCSX2, DuckStation and Azahar download from their official releases with one tap on **Emulators > Install**. Dolphin, PPSSPP and RetroArch use **Get** (their official sites), then **Browse**.
+- **Install all**: one button on **Emulators** downloads Xenia Canary (Xbox 360), PCSX2, Dolphin, PPSSPP, DuckStation and Azahar from their official sites into Synapse's own folder. No separate installers, and each keeps its settings in its own folder. You can also install them one at a time.
+- **Xbox 360 graphics panel**: AMD FSR upscaling, sharpening, FXAA, render resolution (native up to 3x3) and a frame rate unlock for Xenia Canary, with Performance, Balanced, Maximum and FPS boost presets. It edits Xenia's own settings file, so start Xenia once first.
+- **RTX and GPU boost**: detects your graphics card and walks you through NVIDIA Smooth Motion (RTX 40 and 50 series frame generation that works with emulators) or AMD Fluid Motion Frames. DLSS itself only works in games that include it.
 - One click starts a game in your emulator: Xenia Canary (Xbox 360), PCSX2, Dolphin, PPSSPP, Azahar and DuckStation. These open in their own windows
 - Windows games: add `.exe` files or shortcuts and start them from Synapse
 - Xbox Cloud Gaming in its own window, PS Remote Play launcher, and your installed Steam games

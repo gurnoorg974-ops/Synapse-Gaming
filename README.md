@@ -21,11 +21,13 @@ A modern, cyberpunk-styled game hub for Android. Keep all your games in one plac
 | PSP, PS1, N64 | Built in |
 | NES, SNES, Game Boy / GBC, GBA, Genesis | Built in |
 | Nintendo DS | Built in (touch screen not supported yet) |
-| PS2, GameCube, Wii, 3DS, Xbox 360 | Opens your installed emulator app |
+| GameCube, Wii, PS2, 3DS | Built in (experimental, needs a fast phone) |
+| Xbox 360 | Opens your installed aX360e app |
 
 - On-screen controls (analog stick and PlayStation-style buttons for PSP and PS1), plus physical controller support
 - **Autosave**: leave a game and it resumes right where you stopped
 - **Graphics settings**: Performance, Balanced and Maximum presets, screen filters (Sharp, CRT, LCD), higher render resolution for PSP and N64, and texture upscaling for PSP
+- **Emulator installer** (Settings): downloads the official Dolphin, PPSSPP and Azahar apps and opens Android's install screen for each
 - **Touch controls** you can resize, fade, and turn off, with vibration on press and touch-screen input for DS and 3DS
 - **Lab tab** for experimental built-in emulators (GameCube, Wii, PS2, 3DS) that you can switch on and test
 - Emulator cores download once on first use, so the APK stays small
@@ -33,6 +35,10 @@ A modern, cyberpunk-styled game hub for Android. Keep all your games in one plac
 **Cloud and streaming**
 - **Xbox Cloud Gaming** runs built in, in an embedded browser (needs a Microsoft account and Game Pass for most games)
 - **PlayStation Remote Play**, **Steam Link**, **GameNative**, and **Winlator** are detected and opened from one screen
+
+## iPhone version
+
+The `ios/` folder has a SwiftUI iPhone app. Build the `.ipa` from **Actions > Build iOS ipa** and install it with AltStore or Sideloadly (see `ios/README.md`).
 
 ## Windows version
 
@@ -74,7 +80,7 @@ Tips:
 
 ## Known limits
 
-- Xbox 360, PS2, GameCube, Wii, and 3DS need their own emulator app installed
+- Xbox 360 needs its own emulator app (aX360e). GameCube, Wii, PS2 and 3DS play inside Synapse but are heavy and experimental
 - Xbox 360 emulation is experimental on every Android emulator. Speed depends on the emulator, the graphics driver, and your phone (see the Xbox 360 speed tips in Settings)
 - PlayStation Remote Play, Steam, and `.exe` games open in their own apps
 - Nintendo DS touch input is not supported yet

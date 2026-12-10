@@ -372,6 +372,7 @@ fun SettingsScreen(count: Int, onPick: () -> Unit, onRescan: () -> Unit) {
             }
         }
         ThemeCard()
+        EmulatorInstallerCard()
         AutosaveCard()
         GraphicsCard()
         TouchCard()

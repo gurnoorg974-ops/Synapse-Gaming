@@ -6,9 +6,7 @@ import android.net.Uri
 import android.widget.Toast
 
 fun launchGame(ctx: Context, game: Game) {
-    val builtIn = game.console.core
-    val exp = if (builtIn == null && isExperimental(ctx, game.console)) game.console.expCore else null
-    val core = builtIn ?: exp
+    val core = game.console.core
     if (core != null) {
         ctx.startActivity(
             Intent(ctx, PlayerActivity::class.java)
@@ -16,7 +14,7 @@ fun launchGame(ctx: Context, game: Game) {
                 .putExtra("core", core)
                 .putExtra("ext", game.ext)
                 .putExtra("title", game.title)
-                .putExtra("fallbackPkg", if (exp != null) emulatorPackage(ctx, game.console) else null)
+                .putExtra("fallbackPkg", emulatorPackage(ctx, game.console))
         )
         return
     }

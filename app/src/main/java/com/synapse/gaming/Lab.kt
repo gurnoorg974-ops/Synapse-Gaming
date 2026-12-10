@@ -160,7 +160,7 @@ private fun copyText(ctx: Context, label: String, text: String) {
 
 @Composable
 private fun LabRow(c: Console, available: Boolean?, prefs: SharedPreferences) {
-    if (c.expCore == null) return
+    if (c.core == null) return
     var on by remember { mutableStateOf(prefs.getBoolean("exp_${c.name}", false)) }
     Card(
         colors = CardDefaults.cardColors(containerColor = SynCard),
@@ -175,7 +175,7 @@ private fun LabRow(c: Console, available: Boolean?, prefs: SharedPreferences) {
             Column(Modifier.weight(1f)) {
                 Text(c.label, fontWeight = FontWeight.Bold)
                 Text(
-                    "Built-in test: " + when (available) {
+                    "Plays inside Synapse: " + when (available) {
                         true -> "emulator available"
                         false -> "emulator not found"
                         null -> "not checked yet"
@@ -183,13 +183,6 @@ private fun LabRow(c: Console, available: Boolean?, prefs: SharedPreferences) {
                     color = SynMuted, style = MaterialTheme.typography.labelMedium
                 )
             }
-            Switch(
-                checked = on, enabled = available != false,
-                onCheckedChange = {
-                    on = it
-                    prefs.edit().putBoolean("exp_${c.name}", it).apply()
-                }
-            )
         }
     }
 }
@@ -208,19 +201,27 @@ fun LabScreen() {
     ) {
         Text("Lab", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Text(
-            "Experimental built-in emulators. They may crash, run slowly, or not work at all. " +
-                "If one fails, Synapse offers to open the outside emulator app instead.",
+            "These heavy consoles now play inside Synapse. They are still experimental and may run slowly or not at all on some phones. " +
+                "If one fails, Synapse offers to open an outside emulator app instead, if you have one.",
             color = SynMuted
         )
         OutlinedButton(onClick = {
             scope.launch {
                 checking = true
-                LabConsoles.mapNotNull { it.expCore }.distinct().forEach { status[it] = coreAvailable(coreAbi(ctx), it) }
+                LabConsoles.mapNotNull { it.core }.flatMap { it.split('|') }.distinct().forEach { status[it] = coreAvailable(coreAbi(ctx), it) }
                 checking = false
             }
         }) { Text(if (checking) "Checking..." else "Check availability") }
 
-        LabConsoles.forEach { c -> LabRow(c, c.expCore?.let { status[it] }, prefs) }
+        LabConsoles.forEach { c ->
+            val cands = c.core?.split('|') ?: emptyList()
+            val avail = when {
+                cands.any { status[it] == true } -> true
+                cands.isNotEmpty() && cands.all { status[it] == false } -> false
+                else -> null
+            }
+            LabRow(c, avail, prefs)
+        }
 
         DriversPromoCard()
 

@@ -8,11 +8,11 @@ enum class Console(
     val altPackage: String? = null
 ) {
     XBOX360("Xbox 360", "aenu.ax360e", setOf("xex", "xbla"), listOf("xbox360", "x360"), tint = 0xFF52B043, altPackage = "aenu.ax360e.free"),
-    PS2("PS2", "xyz.aethersx2.android", setOf("chd", "cso", "bin"), listOf("ps2"), tint = 0xFF3B6FD4),
-    GAMECUBE("GameCube", "org.dolphinemu.dolphinemu", setOf("gcm", "rvz", "gcz"), listOf("gc", "gamecube"), tint = 0xFF7B5CD6),
-    WII("Wii", "org.dolphinemu.dolphinemu", setOf("wbfs", "wad"), listOf("wii"), tint = 0xFF2EB5D6),
+    PS2("PS2", "xyz.aethersx2.android", setOf("chd", "cso", "bin"), listOf("ps2"), core = "armsx2|play", tint = 0xFF3B6FD4),
+    GAMECUBE("GameCube", "org.dolphinemu.dolphinemu", setOf("gcm", "rvz", "gcz"), listOf("gc", "gamecube"), core = "dolphin", tint = 0xFF7B5CD6),
+    WII("Wii", "org.dolphinemu.dolphinemu", setOf("wbfs", "wad"), listOf("wii"), core = "dolphin", tint = 0xFF2EB5D6),
     PSP("PSP", "org.ppsspp.ppsspp", setOf("cso", "pbp"), listOf("psp"), core = "ppsspp", tint = 0xFF5A6572),
-    N3DS("3DS", "org.azahar_emu.azahar", setOf("3ds", "cia", "cxi"), listOf("3ds"), tint = 0xFFE0A030),
+    N3DS("3DS", "org.azahar_emu.azahar", setOf("3ds", "cia", "cxi"), listOf("3ds"), core = "azahar|citra", tint = 0xFFE0A030),
     PS1("PS1", "com.github.stenzek.duckstation", setOf("cue", "pbp", "chd"), listOf("ps1", "psx"), core = "pcsx_rearmed", tint = 0xFF3B6FD4),
     N64("N64", "", setOf("z64", "n64", "v64"), listOf("n64"), core = "mupen64plus_next_gles3", tint = 0xFFD64545),
     NES("NES", "", setOf("nes"), listOf("nes"), core = "fceumm", tint = 0xFFC0392B),

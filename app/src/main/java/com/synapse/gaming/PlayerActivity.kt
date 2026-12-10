@@ -41,6 +41,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.net.HttpURLConnection
 import java.net.URL
 import java.util.zip.ZipInputStream
 import kotlin.math.roundToInt
@@ -206,6 +207,39 @@ private val KEYBOARD_MAP = mapOf(
     KeyEvent.KEYCODE_SHIFT_RIGHT to KeyEvent.KEYCODE_BUTTON_SELECT
 )
 
+// Extra files some cores need (fonts, system data), fetched once from the libretro server
+private val CORE_ASSETS = mapOf("dolphin" to "Dolphin.zip", "ppsspp" to "PPSSPP.zip")
+
+private fun ensureAssets(ctx: Context, core: String, say: (String) -> Unit) {
+    val name = CORE_ASSETS[core] ?: return
+    val sys = File(ctx.filesDir, "system").apply { mkdirs() }
+    val marker = File(sys, ".assets_$core")
+    if (marker.exists()) return
+    say("Getting extra files (first time only)...")
+    try {
+        val conn = URL("https://buildbot.libretro.com/assets/system/$name").openConnection() as HttpURLConnection
+        conn.connectTimeout = 10000
+        conn.readTimeout = 30000
+        ZipInputStream(conn.inputStream.buffered()).use { zip ->
+            var e = zip.nextEntry
+            while (e != null) {
+                val out = File(sys, e.name)
+                if (out.canonicalPath.startsWith(sys.canonicalPath + File.separator)) {
+                    if (e.isDirectory) out.mkdirs()
+                    else {
+                        out.parentFile?.mkdirs()
+                        out.outputStream().use { zip.copyTo(it) }
+                    }
+                }
+                e = zip.nextEntry
+            }
+        }
+        marker.createNewFile()
+    } catch (e: Exception) {
+        // the extras are optional, keep going without them
+    }
+}
+
 private fun downloadCore(core: String, abi: String, out: File) {
     out.parentFile?.mkdirs()
     val tmp = File(out.path + ".tmp")
@@ -234,19 +268,32 @@ fun PlayerScreen(uri: Uri, core: String, ext: String) {
     var status by remember { mutableStateOf("Starting...") }
     var error by remember { mutableStateOf<String?>(null) }
     var paths by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var chosen by remember { mutableStateOf(core.substringBefore('|')) }
 
     LaunchedEffect(Unit) {
         try {
             paths = withContext(Dispatchers.IO) {
                 val abi = coreAbi(act)
-                val coreFile = File(
-                    act.filesDir,
-                    if (abi == "arm64-v8a") "cores/${core}_libretro_android.so" else "cores/$abi/${core}_libretro_android.so"
-                )
-                if (!coreFile.exists()) {
-                    status = "Downloading emulator (first time only)..."
-                    downloadCore(core, abi, coreFile)
+                var coreFile: File? = null
+                var lastError: Exception? = null
+                for (cand in core.split('|')) {
+                    val f = File(
+                        act.filesDir,
+                        if (abi == "arm64-v8a") "cores/${cand}_libretro_android.so" else "cores/$abi/${cand}_libretro_android.so"
+                    )
+                    if (f.exists()) { coreFile = f; chosen = cand; break }
+                    try {
+                        status = "Downloading emulator (first time only)..."
+                        downloadCore(cand, abi, f)
+                        coreFile = f
+                        chosen = cand
+                        break
+                    } catch (e: Exception) {
+                        lastError = e
+                    }
                 }
+                if (coreFile == null) throw (lastError ?: IllegalStateException("No emulator found for this console"))
+                ensureAssets(act, chosen) { status = it }
                 status = "Preparing game..."
                 val dir = File(act.cacheDir, "games").apply { deleteRecursively(); mkdirs() }
                 val game = File(dir, "game" + if (ext.isNotEmpty()) ".$ext" else "")
@@ -264,7 +311,7 @@ fun PlayerScreen(uri: Uri, core: String, ext: String) {
         delay(2200)
         act.restoreState()
         act.canSave = true
-        if (core !in setOf("ppsspp", "dolphin", "play", "citra")) {
+        if (chosen !in setOf("ppsspp", "dolphin", "play", "armsx2", "citra", "azahar")) {
             while (true) {
                 delay(120_000)
                 act.saveState()
@@ -276,8 +323,8 @@ fun PlayerScreen(uri: Uri, core: String, ext: String) {
     val sendAxis: (Float, Float) -> Unit = { x, y ->
         act.retro?.sendMotionEvent(GLRetroView.MOTION_SOURCE_ANALOG_LEFT, x, y)
     }
-    val psStyle = core == "ppsspp" || core == "pcsx_rearmed" || core == "play"
-    val showStick = psStyle || core in setOf("mupen64plus_next_gles3", "dolphin", "citra")
+    val psStyle = chosen == "ppsspp" || chosen == "pcsx_rearmed" || chosen == "play" || chosen == "armsx2"
+    val showStick = psStyle || chosen in setOf("mupen64plus_next_gles3", "dolphin", "citra", "azahar")
     val tp = remember { readTouchPrefs(act) }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -292,7 +339,7 @@ fun PlayerScreen(uri: Uri, core: String, ext: String) {
                         systemDirectory = File(c.filesDir, "system").apply { mkdirs() }.path
                         savesDirectory = File(c.filesDir, "saves").apply { mkdirs() }.path
                         shader = shaderFor(c)
-                        variables = coreVariables(core, c)
+                        variables = coreVariables(chosen, c)
                     }
                     GLRetroView(c, data).also {
                         act.retro = it
@@ -301,7 +348,7 @@ fun PlayerScreen(uri: Uri, core: String, ext: String) {
                 }
             )
             // DS / 3DS: touching the screen taps the game's touch screen
-            if (core == "melonds" || core == "citra") TouchScreenLayer(act)
+            if (chosen == "melonds" || chosen == "citra" || chosen == "azahar") TouchScreenLayer(act)
             CompositionLocalProvider(LocalTouchPrefs provides tp) {
                 if (tp.show) Controls(send, sendAxis, psStyle, showStick)
             }

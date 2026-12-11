@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 struct Game: Identifiable {
     let id: String

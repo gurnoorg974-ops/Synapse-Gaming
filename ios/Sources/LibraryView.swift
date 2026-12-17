@@ -34,6 +34,8 @@ struct LibraryView: View {
     @State private var query = ""
     @State private var filter: String? = nil
     @State private var openGame: Game? = nil
+    @State private var play: EmuTarget? = nil
+    @AppStorage("builtin") private var builtin = true
 
     private var shown: [Game] {
         library.games.filter { g in
@@ -59,7 +61,10 @@ struct LibraryView: View {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 14)], spacing: 14) {
                             ForEach(shown) { g in
                                 GameCard(game: g)
-                                    .onTapGesture { openGame = g }
+                                    .onTapGesture { tap(g) }
+                                    .contextMenu {
+                                        Button("Open with another app") { openGame = g }
+                                    }
                             }
                         }
                     }
@@ -72,6 +77,18 @@ struct LibraryView: View {
             .sheet(item: $openGame) { g in
                 ShareSheet(items: [g.url])
             }
+            .fullScreenCover(item: $play) { t in
+                PlayerScreen(target: t)
+            }
+        }
+    }
+
+    private func tap(_ g: Game) {
+        let c = consoleFor(g.console)
+        if builtin, let core = c.ejs {
+            play = EmuTarget(game: g, core: core)
+        } else {
+            openGame = g
         }
     }
 

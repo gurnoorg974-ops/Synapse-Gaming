@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject var theme: ThemeStore
     @EnvironmentObject var library: LibraryStore
+    @AppStorage("builtin") private var builtin = true
 
     var body: some View {
         NavigationStack {
@@ -17,6 +18,17 @@ struct SettingsView: View {
                                 }
                             }
                         }
+                    }
+                    GlassCard {
+                        Toggle(isOn: $builtin) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Built-in player").font(.headline)
+                                Text("Plays NES, SNES, Game Boy, GBA, Genesis, DS, N64 and PS1 games inside Synapse. Needs internet the first time. Turn it off to open games with another app.")
+                                    .font(.footnote)
+                                    .foregroundColor(mutedColor)
+                            }
+                        }
+                        .tint(theme.pack.primary)
                     }
                     GlassCard {
                         VStack(alignment: .leading, spacing: 8) {

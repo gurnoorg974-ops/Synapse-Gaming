@@ -2,7 +2,13 @@ name: Build iOS ipa
 on: workflow_dispatch
 jobs:
   build:
-    runs-on: macos-latest
+    # GitHub is short of Mac runners, so ask four different pools at once
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-26-intel, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: ios
@@ -22,5 +28,5 @@ jobs:
           zip -qry SynapseGaming.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
-          name: SynapseGaming-ipa
+          name: SynapseGaming-ipa-${{ matrix.runner }}
           path: ios/SynapseGaming.ipa

@@ -23,7 +23,7 @@
     "files": ["main.js", "preload.js", "src/**/*"],
     "asarUnpack": ["node_modules/7zip-bin/**/*"],
     "directories": { "output": "dist" },
-    "win": { "target": ["portable"], "icon": "build/icon.png" },
+    "win": { "target": ["portable"], "icon": "src/icon.png" },
     "portable": { "artifactName": "SynapseGaming-Windows.exe" }
   }
 }

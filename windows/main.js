@@ -163,7 +163,7 @@ const INSTALLERS = {
   duckstation: { repo: 'stenzek/duckstation', match: /windows.*x64.*\.zip$/i, exclude: /arm|symbols|debug/i, portable: true },
   azahar: { repo: 'azahar-emu/azahar', match: /windows.*\.zip$/i, exclude: /arm|msys|debug|installer/i, userDir: true },
   pcsx2: { repo: 'PCSX2/pcsx2', match: /windows-x64-Qt.*\.7z$/i, exclude: /arm|symbols|debug/i, portable: true },
-  dolphin: { page: 'https://dolphin-emu.org/download/', link: /https?:\/\/dl\.dolphin-emu\.org\/[^"'\s<>]+x64\.7z/gi, prefer: '/releases/', portable: true },
+  dolphin: { pages: ['https://dolphin-emu.org/update/latest/beta', 'https://dolphin-emu.org/download/?nocr=true'], link: /https?:\/\/dl\.dolphin-emu\.org\/[^"'\s<>]+x64\.7z/gi, prefer: '/releases/', portable: true },
   ppsspp: { page: 'https://www.ppsspp.org/download', link: /(?:https?:\/\/www\.ppsspp\.org)?\/files\/[^"'\s<>]+ppsspp_win\.zip/gi, base: 'https://www.ppsspp.org' }
 };
 
@@ -210,12 +210,23 @@ async function resolveDownload(spec) {
     }
     return null;
   }
-  const html = await (await fetch(spec.page, { headers: { 'User-Agent': 'Mozilla/5.0 SynapseGaming' } })).text();
-  const links = [...html.matchAll(spec.link)].map((m) => m[0]);
-  if (!links.length) return null;
-  let url = (spec.prefer && links.find((l) => l.includes(spec.prefer))) || links[0];
-  if (url.startsWith('/')) url = (spec.base || '') + url;
-  return { url, name: decodeURIComponent(url.split('/').pop()), size: 0 };
+  // Try each official source in turn, using Chromium's network stack (what a browser would send)
+  const problems = [];
+  for (const page of spec.pages || [spec.page]) {
+    try {
+      const res = await net.fetch(page);
+      if (!res.ok) { problems.push(new URL(page).host + ' answered ' + res.status); continue; }
+      const text = (await res.text()).replace(/\\\//g, '/');
+      const links = [...text.matchAll(spec.link)].map((m) => m[0]);
+      if (!links.length) { problems.push('no Windows download on ' + new URL(page).host); continue; }
+      let url = (spec.prefer && links.find((l) => l.includes(spec.prefer))) || links[0];
+      if (url.startsWith('/')) url = (spec.base || '') + url;
+      return { url, name: decodeURIComponent(url.split('/').pop()), size: 0 };
+    } catch (e) {
+      problems.push(e && e.message ? e.message : String(e));
+    }
+  }
+  throw new Error(problems.join('; ') + '. Use Get instead');
 }
 
 async function installEmulator(sender, id) {
@@ -229,7 +240,7 @@ async function installEmulator(sender, id) {
     fs.rmSync(dir, { recursive: true, force: true });
     fs.mkdirSync(dir, { recursive: true });
     const archive = path.join(dir, asset.name);
-    const res = await fetch(asset.url);
+    const res = await net.fetch(asset.url);
     if (!res.ok) throw new Error('download failed (' + res.status + ')');
     const total = Number(res.headers.get('content-length')) || asset.size || 1;
     let done = 0;

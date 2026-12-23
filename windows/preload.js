@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('api', {
   gpuInfo: call('gpu:info'),
   xeniaGet: call('xenia:get'),
   xeniaSet: call('xenia:set'),
+  xeniaOptimize: call('xenia:optimize'),
   updateCheck: call('update:check'),
   updateDownload: call('update:download'),
   updateApply: call('update:apply'),

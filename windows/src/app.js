@@ -307,6 +307,18 @@
         host.replaceChildren(
           title,
           h('p', { class: 'muted' }, 'Upscaling and frame rate. Applies the next time you start Xenia.'),
+          h('div', { class: 'card', style: 'margin:0 0 14px' },
+            h('h2', {}, 'Fix lag and low FPS'),
+            h('p', { class: 'muted status', style: 'margin:0 0 10px' }, 'One click: native resolution, no upscaler or anti-aliasing, the fast graphics path with slow GPU read-backs turned off, the dedicated GPU forced on for Xenia, and Xenia started at high priority. Some games may show small graphical glitches in exchange for speed.'),
+            h('div', { class: 'row wrap' },
+              h('button', { class: 'btn primary', onclick: async () => {
+                const r = await api.xeniaOptimize();
+                state.settings = await api.getSettings();
+                toast(r.ok ? `Speed mode on.${r.gpu ? ' Dedicated GPU set.' : ''} Start your game again.` : 'Could not optimize');
+                render();
+              } }, state.settings.xeniaSpeed ? 'Optimize again' : 'Optimize for speed'),
+              state.settings.xeniaSpeed && h('button', { class: 'btn', onclick: async () => { await save({ xeniaSpeed: false }); toast('Speed mode off. Accuracy settings are back.'); render(); } }, 'Turn speed mode off'),
+              h('span', { class: 'status ' + (state.settings.xeniaSpeed ? 'ok' : 'muted') }, state.settings.xeniaSpeed ? 'Speed mode is on' : 'Speed mode is off'))),
           h('div', { class: 'row wrap', style: 'margin-bottom:14px' },
             preset('Performance', { sx: 1, sy: 1, up: '', aa: '', vsync: true }),
             preset('Balanced (FSR)', { sx: 1, sy: 1, up: 'fsr', aa: 'fxaa', vsync: true }),

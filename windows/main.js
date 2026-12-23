@@ -1,5 +1,6 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, net } = require('electron');
 const path = require('path');
+const os = require('os');
 const fs = require('fs');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
@@ -540,6 +541,33 @@ function ensureControllerTool() {
     } catch (e) { /* ignore */ }
   });
 }
+// Speed mode for Xenia: these are passed on the command line, which overrides the config file, so they always apply.
+// readback_resolve and the accurate render-target path are the two big costs. Memory page refresh is another.
+const XENIA_SPEED_ARGS = ['--d3d12_readback_resolve=false', '--render_target_path_d3d12=rtv', '--render_target_path_vulkan=fbo', '--clear_memory_page_state=false'];
+ipcMain.handle('xenia:optimize', async () => {
+  const s = loadSettings();
+  const exe = s.emulators.xenia;
+  const out = { ok: true, config: false, gpu: false };
+  const file = xeniaConfigFile(s);
+  if (file) {
+    try {
+      writeToml(file, { draw_resolution_scale_x: 1, draw_resolution_scale_y: 1, postprocess_scaling_and_sharpening: '', postprocess_antialiasing: '', vsync: true });
+      out.config = true;
+    } catch (e) { /* ignore */ }
+  }
+  // Windows "Graphics settings > High performance" for Xenia, so a laptop never runs it on the weak integrated GPU
+  if (exe) {
+    out.gpu = await new Promise((resolve) => {
+      try {
+        const p = spawn('reg', ['add', 'HKCU\\Software\\Microsoft\\DirectX\\UserGpuPreferences', '/v', exe, '/t', 'REG_SZ', '/d', 'GpuPreference=2;', '/f'], { windowsHide: true, stdio: 'ignore' });
+        p.on('error', () => resolve(false));
+        p.on('close', (code) => resolve(code === 0));
+      } catch (e) { resolve(false); }
+    });
+  }
+  saveSettings({ ...s, xeniaSpeed: true });
+  return out;
+});
 ipcMain.handle('game:launch', (_e, { consoleId, gamePath, title }) => {
   ensureControllerTool();
   const c = DATA.CONSOLES.find((x) => x.id === consoleId);
@@ -561,10 +589,13 @@ ipcMain.handle('game:launch', (_e, { consoleId, gamePath, title }) => {
     if (!fs.existsSync(core)) return { ok: false, error: 'needs-core', core: c.core };
     args = ['-L', core, gamePath, '-f'];
   }
+  const fast = c.emu === 'xenia' && s.xeniaSpeed === true;
+  if (fast) args = [...XENIA_SPEED_ARGS, ...args];
   try {
     const child = spawn(exe, args, { detached: true, stdio: 'ignore', cwd: path.dirname(exe) });
     child.on('error', () => {});
     child.unref();
+    if (fast && child.pid) { try { os.setPriority(child.pid, os.constants.priority.PRIORITY_HIGH); } catch (e) { /* ignore */ } }
     return { ok: true };
   } catch (err) {
     return { ok: false, error: String(err) };

@@ -19,8 +19,11 @@ jobs:
           git config user.name "update-bot"
           git config user.email "bot@users.noreply.github.com"
           git add -A
+          CHANGED=$(git diff --cached --name-only)
           git commit -m "Apply update"
           git push
           gh workflow run build.yml
+          # Windows changes build a new exe and publish it, so installed copies update themselves
+          if echo "$CHANGED" | grep -q '^windows/'; then gh workflow run build-windows.yml; fi
         env:
           GH_TOKEN: ${{ github.token }}

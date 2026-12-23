@@ -218,6 +218,7 @@ const INSTALLERS = {
   xenia: { repo: 'xenia-canary/xenia-canary-releases', match: /windows.*\.zip$/i, exclude: /linux|debug/i, portable: true },
   duckstation: { repo: 'stenzek/duckstation', match: /windows.*x64.*\.zip$/i, exclude: /arm|symbols|debug/i, portable: true },
   azahar: { repo: 'azahar-emu/azahar', match: /windows.*\.zip$/i, exclude: /arm|msys|debug|installer/i, userDir: true },
+  ds4windows: { repo: 'ds4windowsapp/DS4Windows', tag: 'Official', match: /\.zip$/i, exclude: /x86|arm|win32|source|symbols|debug/i },
   pcsx2: { repo: 'PCSX2/pcsx2', match: /windows-x64-Qt.*\.7z$/i, exclude: /arm|symbols|debug/i, portable: true },
   dolphin: { pages: ['https://dolphin-emu.org/update/latest/beta', 'https://dolphin-emu.org/download/?nocr=true'], link: /https?:\/\/dl\.dolphin-emu\.org\/[^"'\s<>]+x64\.7z/gi, prefer: '/releases/', portable: true },
   ppsspp: { page: 'https://www.ppsspp.org/download', link: /(?:https?:\/\/www\.ppsspp\.org)?\/files\/[^"'\s<>]+ppsspp_win\.zip/gi, base: 'https://www.ppsspp.org' }
@@ -260,7 +261,7 @@ async function resolveDownload(spec) {
     const rels = await (await fetch(`https://api.github.com/repos/${spec.repo}/releases?per_page=6`, {
       headers: { 'User-Agent': 'SynapseGaming', Accept: 'application/vnd.github+json' }
     })).json();
-    for (const r of Array.isArray(rels) ? rels : []) {
+    for (const r of (Array.isArray(rels) ? rels : []).filter((x) => !spec.tag || x.tag_name === spec.tag)) {
       const a = (r.assets || []).find((x) => spec.match.test(x.name) && !(spec.exclude && spec.exclude.test(x.name)));
       if (a) return { url: a.browser_download_url, name: a.name, size: a.size };
     }
@@ -521,7 +522,26 @@ ipcMain.handle('lib:import', async (e, { root, consoleId, files }) => {
   }
   return { copied, skipped, failed };
 });
+// Starts DS4Windows (minimised) before a game if it is installed and not already running
+function ensureControllerTool() {
+  const s = loadSettings();
+  const exe = s.emulators.ds4windows;
+  if (s.autoController === false || !exe || !fs.existsSync(exe)) return;
+  const t = spawn('tasklist', ['/FI', 'IMAGENAME eq DS4Windows.exe', '/NH'], { windowsHide: true });
+  let out = '';
+  t.stdout.on('data', (d) => { out += d; });
+  t.on('error', () => {});
+  t.on('close', () => {
+    if (/DS4Windows\.exe/i.test(out)) return;
+    try {
+      const c = spawn(exe, ['-m'], { detached: true, stdio: 'ignore', cwd: path.dirname(exe) });
+      c.on('error', () => {});
+      c.unref();
+    } catch (e) { /* ignore */ }
+  });
+}
 ipcMain.handle('game:launch', (_e, { consoleId, gamePath, title }) => {
+  ensureControllerTool();
   const c = DATA.CONSOLES.find((x) => x.id === consoleId);
   if (!c) return { ok: false, error: 'unknown' };
   if (c.ejs && loadSettings().builtin !== false) {

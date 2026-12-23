@@ -28,6 +28,7 @@
     ppsspp: { install: true, name: 'PPSSPP', exes: ['PPSSPPWindows64.exe', 'PPSSPPWindows.exe'], args: ['{game}'], url: 'https://www.ppsspp.org', note: 'PSP' },
     azahar: { install: true, name: 'Azahar', exes: ['azahar.exe', 'azahar-qt.exe', 'citra-qt.exe'], args: ['{game}'], url: 'https://azahar-emu.org', note: '3DS' },
     duckstation: { install: true, name: 'DuckStation', exes: ['duckstation-qt-x64-ReleaseLTCG.exe', 'duckstation-nogui-x64-ReleaseLTCG.exe'], args: ['-batch', '-fullscreen', '--', '{game}'], url: 'https://www.duckstation.org', note: 'PS1' },
+    ds4windows: { install: true, name: 'DS4Windows', exes: ['DS4Windows.exe'], args: [], url: 'https://github.com/ds4windowsapp/DS4Windows/releases', note: 'PS5 and PS4 controller support. Makes your controller work like an Xbox controller in every emulator.', app: true },
     retroarch: { name: 'RetroArch', exes: ['retroarch.exe'], args: [], url: 'https://www.retroarch.com', note: 'Optional. Only used for N64, NES, SNES, Game Boy, GBA, Genesis and DS when the built-in player is turned off (needs the matching cores)' },
     psremote: { name: 'PS Remote Play', exes: ['RemotePlay.exe'], args: [], url: 'https://www.playstation.com/en-us/remote-play/', note: 'Stream from your PS5 or PS4', app: true }
   };

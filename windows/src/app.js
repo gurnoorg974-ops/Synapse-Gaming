@@ -384,7 +384,7 @@
         } }, 'Find emulators in a folder')),
       h('div', { class: 'card row' },
         h('div', { class: 'grow' }, h('h2', {}, 'Install everything'),
-          h('div', { class: 'muted status' }, 'Downloads Xenia Canary, PCSX2, Dolphin, PPSSPP, DuckStation and Azahar from their official sites into Synapse\'s own folder. No separate installers, and each keeps its settings in its own folder.')),
+          h('div', { class: 'muted status' }, 'Downloads Xenia Canary, PCSX2, Dolphin, PPSSPP, DuckStation, Azahar and DS4Windows from their official sites into Synapse\'s own folder. No separate installers, and each keeps its settings in its own folder.')),
         h('button', { class: 'btn primary', onclick: installAll }, 'Install all')),
       xeniaCard(),
       Object.entries(EMULATORS).map(([id, e]) =>
@@ -392,6 +392,7 @@
           h('div', { class: 'grow' }, h('h2', {}, e.name), h('div', { class: 'muted status' }, e.note),
             h('div', { class: 'status ' + (em[id] ? 'ok' : 'muted'), 'data-inst': id, style: 'margin-top:6px;word-break:break-all' }, em[id] || 'Not set')),
           h('div', { class: 'row wrap' },
+            e.app && em[id] && h('button', { class: 'btn small primary', onclick: async () => { const r = await api.openApp(id); toast(r && r.ok ? 'Opening ' + e.name : 'Could not open ' + e.name); } }, 'Open'),
             e.install && h('button', { class: 'btn small primary', onclick: () => installEmu(id) }, em[id] ? 'Reinstall' : 'Install'),
             h('button', { class: 'btn small' + (e.install ? '' : ' primary'), onclick: async () => { const p = await api.pickExe(); if (p) { await save({ emulators: { [id]: p } }); render(); } } }, 'Browse'),
             h('button', { class: 'btn small', onclick: () => api.openExternal(e.url) }, 'Get'),
@@ -472,6 +473,11 @@
         h('button', { class: 'btn' + (state.settings.builtin !== false ? ' primary' : ''), onclick: async () => { await save({ builtin: state.settings.builtin === false }); render(); } },
           state.settings.builtin !== false ? 'On' : 'Off')),
       updateCard(),
+      h('div', { class: 'card row' },
+        h('div', { class: 'grow' }, h('h2', {}, 'Start DS4Windows with games'),
+          h('div', { class: 'muted status' }, 'If DS4Windows is installed (Emulators tab), Synapse starts it in the background before a game so your PS5 or PS4 controller works.')),
+        h('button', { class: 'btn' + (state.settings.autoController !== false ? ' primary' : ''), onclick: async () => { await save({ autoController: state.settings.autoController === false }); render(); } },
+          state.settings.autoController !== false ? 'On' : 'Off')),
       h('div', { class: 'card' }, h('h2', {}, 'Color theme'),
         h('p', { class: 'muted' }, 'Changes the colors across the whole app.'),
         h('div', { class: 'swatches' }, THEMES.map((t) =>

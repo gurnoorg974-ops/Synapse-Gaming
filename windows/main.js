@@ -604,6 +604,127 @@ ipcMain.handle('web:cloud', (_e, url) => { if (/^https:\/\/www\.xbox\.com\//.tes
 ipcMain.handle('shell:path', (_e, p) => shell.openPath(p));
 
 // ---------- start ----------
+
+// ---------- self-update from GitHub releases ----------
+// The Windows workflow publishes each build as a release tagged win-v<version> with SynapseGaming-Windows.exe attached.
+// The app checks that list, downloads the newer exe, then a tiny script swaps it in over the running one and restarts it.
+const UPDATE_REPO = 'gurnoorg974-ops/Synapse-Gaming';
+const UPDATE_TAG = /^win-v(\d+\.\d+\.\d+)$/;
+const portableExe = () => process.env.PORTABLE_EXECUTABLE_FILE || null;
+let latestRelease = null;
+let downloadedUpdate = null;
+
+function cmpVer(a, b) {
+  const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0) ? 1 : -1;
+  return 0;
+}
+function pickRelease(list) {
+  let best = null;
+  for (const r of Array.isArray(list) ? list : []) {
+    const m = UPDATE_TAG.exec(r.tag_name || '');
+    if (!m || r.draft || r.prerelease) continue;
+    const a = (r.assets || []).find((x) => /\.exe$/i.test(x.name));
+    if (!a) continue;
+    if (!best || cmpVer(m[1], best.version) > 0) best = { version: m[1], url: a.browser_download_url, size: a.size, digest: a.digest || '', notes: r.body || '' };
+  }
+  return best;
+}
+async function checkForUpdate() {
+  const current = app.getVersion();
+  const canUpdate = !!portableExe();
+  try {
+    const res = await net.fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases?per_page=30`, {
+      headers: { 'User-Agent': 'SynapseGaming', Accept: 'application/vnd.github+json' }
+    });
+    if (!res.ok) return { ok: false, current, canUpdate, error: 'GitHub answered ' + res.status };
+    latestRelease = pickRelease(await res.json());
+    if (!latestRelease) return { ok: true, current, canUpdate, available: false };
+    const available = cmpVer(latestRelease.version, current) > 0;
+    return { ok: true, current, canUpdate, available, latest: latestRelease.version, notes: latestRelease.notes };
+  } catch (e) {
+    return { ok: false, current, canUpdate, error: e && e.message ? e.message : String(e) };
+  }
+}
+async function downloadUpdate(sender) {
+  const exe = portableExe();
+  if (!exe) return { ok: false, error: 'Updates only work in the built exe.' };
+  if (!latestRelease) return { ok: false, error: 'Check for updates first.' };
+  if (downloadedUpdate && fs.existsSync(downloadedUpdate)) return { ok: true };
+  const rel = latestRelease;
+  // Next to the exe is best (same drive, instant swap). Fall back to the temp folder if that folder is read-only.
+  let target = path.join(path.dirname(exe), 'SynapseGaming-Windows.update.exe');
+  try { fs.writeFileSync(target, ''); } catch (e) { target = path.join(app.getPath('temp'), 'SynapseGaming-Windows.update.exe'); }
+  try {
+    const res = await net.fetch(rel.url);
+    if (!res.ok) throw new Error('download failed (' + res.status + ')');
+    const total = Number(res.headers.get('content-length')) || rel.size || 1;
+    let done = 0;
+    const hash = crypto.createHash('sha256');
+    const counter = new Transform({
+      transform(chunk, enc, cb) {
+        done += chunk.length;
+        hash.update(chunk);
+        sender.send('update:progress', { fraction: Math.min(done / total, 1) });
+        cb(null, chunk);
+      }
+    });
+    await pipeline(Readable.fromWeb(res.body), counter, fs.createWriteStream(target));
+    const head = Buffer.alloc(2);
+    const fd = fs.openSync(target, 'r'); fs.readSync(fd, head, 0, 2, 0); fs.closeSync(fd);
+    if (head.toString('latin1') !== 'MZ') throw new Error('the download is not a program');
+    if (rel.size && fs.statSync(target).size !== rel.size) throw new Error('the download is incomplete');
+    const want = /^sha256:([0-9a-f]{64})$/i.exec(rel.digest);
+    if (want && hash.digest('hex') !== want[1].toLowerCase()) throw new Error('the download failed its safety check');
+    downloadedUpdate = target;
+    return { ok: true };
+  } catch (e) {
+    try { fs.unlinkSync(target); } catch (e2) { /* ignore */ }
+    return { ok: false, error: 'Update failed: ' + (e && e.message ? e.message : e) };
+  }
+}
+function applyUpdate() {
+  const exe = portableExe();
+  if (!exe || !downloadedUpdate || !fs.existsSync(downloadedUpdate)) return { ok: false, error: 'No update is ready.' };
+  const esc = (p) => p.replace(/%/g, '%%');
+  // Waits for this app to close (the exe is locked while it runs), swaps the new exe in, starts it, then deletes itself.
+  // "ping" is the sleep because "timeout" refuses to run without a console.
+  const script = [
+    '@echo off',
+    'set "PORTABLE_EXECUTABLE_FILE="',
+    'set "PORTABLE_EXECUTABLE_DIR="',
+    'set "PORTABLE_EXECUTABLE_APP_FILENAME="',
+    `set "OLD=${esc(exe)}"`,
+    `set "NEW=${esc(downloadedUpdate)}"`,
+    'set /a tries=0',
+    ':retry',
+    'move /y "%NEW%" "%OLD%" >nul 2>&1',
+    'if not errorlevel 1 goto done',
+    'set /a tries+=1',
+    'if %tries% geq 120 exit /b 1',
+    'ping -n 2 127.0.0.1 >nul',
+    'goto retry',
+    ':done',
+    'start "" "%OLD%"',
+    '(goto) 2>nul & del "%~f0"',
+    ''
+  ].join('\r\n');
+  try {
+    const bat = path.join(app.getPath('temp'), 'synapse-update.bat');
+    fs.writeFileSync(bat, script);
+    const child = spawn('cmd.exe', ['/c', bat], { detached: true, stdio: 'ignore', windowsHide: true });
+    child.on('error', () => {});
+    child.unref();
+    setTimeout(() => app.quit(), 300);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: 'Could not restart: ' + (e && e.message ? e.message : e) };
+  }
+}
+ipcMain.handle('update:check', () => checkForUpdate());
+ipcMain.handle('update:download', (e) => downloadUpdate(e.sender));
+ipcMain.handle('update:apply', () => applyUpdate());
+
 app.whenReady().then(() => {
   protocol.handle('synapse-rom', async (req) => {
     const token = new URL(req.url).pathname.split('/')[1];

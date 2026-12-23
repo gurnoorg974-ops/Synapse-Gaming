@@ -399,6 +399,63 @@
       boostCard());
   }
 
+
+  // ---------- updates (from GitHub releases) ----------
+  state.update = null;
+  function updBar() {
+    const bar = document.getElementById('updbar');
+    const u = state.update;
+    if (!u || !u.available || state.updHidden) return bar.classList.add('hidden');
+    const later = h('button', { class: 'btn small', onclick: () => { state.updHidden = true; updBar(); } }, 'Later');
+    if (state.updReady) bar.replaceChildren(h('span', {}, h('b', {}, `Update ${u.latest} is ready.`), ' Restart to finish.'),
+      h('button', { class: 'btn small primary', onclick: restartForUpdate }, 'Restart'), later);
+    else if (state.updBusy) bar.replaceChildren(h('span', {}, `Downloading update ${u.latest}...`));
+    else bar.replaceChildren(h('span', {}, h('b', {}, `Update ${u.latest} available.`)),
+      h('button', { class: 'btn small primary', onclick: () => downloadUpdate(true) }, 'Update now'), later);
+    bar.classList.remove('hidden');
+  }
+  async function downloadUpdate(restart) {
+    if (state.updBusy) return;
+    state.updBusy = true; updBar();
+    const r = await api.updateDownload();
+    state.updBusy = false;
+    if (!r.ok) { toast(r.error); return updBar(); }
+    state.updReady = true; updBar();
+    if (restart) restartForUpdate();
+  }
+  async function restartForUpdate() {
+    const r = await api.updateApply();
+    if (!r.ok) toast(r.error); else toast('Restarting...');
+  }
+  async function checkUpdate(manual) {
+    const r = await api.updateCheck();
+    state.update = r;
+    if (r.ok && r.available && state.settings.autoUpdate !== false && r.canUpdate && !manual) downloadUpdate(false);
+    updBar();
+    if (manual) {
+      if (!r.ok) toast('Could not check for updates: ' + r.error);
+      else if (!r.available) toast('You have the latest version (' + r.current + ')');
+      else if (!r.canUpdate) toast('Update ' + r.latest + ' found. Updating only works in the built exe.');
+    }
+    if (state.tab === 'settings') render();
+  }
+  api.onUpdateProgress((p) => {
+    const bar = document.getElementById('updbar');
+    if (state.updBusy && state.update) bar.firstChild.textContent = `Downloading update ${state.update.latest}... ${Math.round(p.fraction * 100)}%`;
+  });
+  function updateCard() {
+    const u = state.update;
+    let line = 'Checking...';
+    if (u) line = !u.ok ? 'Could not check right now.' : u.available ? `Version ${u.latest} is available.` : 'You are up to date.';
+    return h('div', { class: 'card' }, h('h2', {}, 'Updates'),
+      h('p', { class: 'muted' }, `Version ${u ? u.current : ''}. ${line} Updates come from the Synapse Gaming page on GitHub and replace this exe in place.`),
+      h('div', { class: 'row wrap' },
+        h('button', { class: 'btn primary', onclick: () => (u && u.available && u.canUpdate ? (state.updHidden = false, downloadUpdate(true)) : checkUpdate(true)) },
+          u && u.available && u.canUpdate ? 'Update now' : 'Check for updates'),
+        h('button', { class: 'btn' + (state.settings.autoUpdate !== false ? ' primary' : ''), onclick: async () => { await save({ autoUpdate: state.settings.autoUpdate === false }); render(); } },
+          'Download automatically: ' + (state.settings.autoUpdate !== false ? 'On' : 'Off'))));
+  }
+
   function settingsPage() {
     const root = state.settings.root;
     return h('div', {},
@@ -414,6 +471,7 @@
           h('div', { class: 'muted status' }, 'Plays NES, SNES, Game Boy, GBA, Genesis, N64 and DS games inside Synapse. Needs internet the first time. Turn it off to use RetroArch instead.')),
         h('button', { class: 'btn' + (state.settings.builtin !== false ? ' primary' : ''), onclick: async () => { await save({ builtin: state.settings.builtin === false }); render(); } },
           state.settings.builtin !== false ? 'On' : 'Off')),
+      updateCard(),
       h('div', { class: 'card' }, h('h2', {}, 'Color theme'),
         h('p', { class: 'muted' }, 'Changes the colors across the whole app.'),
         h('div', { class: 'swatches' }, THEMES.map((t) =>
@@ -463,6 +521,7 @@
       state.games = await api.scan(state.settings.root);
     }
     render();
+    checkUpdate(false);
   }
   init();
 })();

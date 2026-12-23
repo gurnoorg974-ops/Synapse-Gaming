@@ -3,7 +3,7 @@
 
   // exts: used to recognise a game outside a console folder. Anything inside a console folder counts.
   const CONSOLES = [
-    { id: 'xbox360', label: 'Xbox 360', folder: 'Xbox360', hints: ['xbox360', 'x360'], exts: ['xex', 'xbla'], emu: 'xenia', color: '#52B043', thumbs: ['Microsoft - Xbox 360'] },
+    { id: 'xbox360', label: 'Xbox 360', folder: 'Xbox360', hints: ['xbox360', 'x360'], exts: ['xex', 'xbla', 'god', 'zar', 'stfs'], emu: 'xenia', color: '#52B043', thumbs: ['Microsoft - Xbox 360'] },
     { id: 'ps2', label: 'PS2', folder: 'PS2', hints: ['ps2'], exts: ['chd', 'cso', 'bin'], emu: 'pcsx2', color: '#3B6FD4', thumbs: ['Sony - PlayStation 2'] },
     { id: 'gamecube', label: 'GameCube', folder: 'GameCube', hints: ['gc', 'gamecube'], exts: ['gcm', 'rvz', 'gcz'], emu: 'dolphin', color: '#7B5CD6', thumbs: ['Nintendo - GameCube'] },
     { id: 'wii', label: 'Wii', folder: 'Wii', hints: ['wii'], exts: ['wbfs', 'wad'], emu: 'dolphin', color: '#2EB5D6', thumbs: ['Nintendo - Wii'] },

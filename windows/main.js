@@ -36,6 +36,46 @@ const JUNK = new Set(['txt', 'nfo', 'png', 'jpg', 'jpeg', 'sav', 'srm', 'state',
 const words = (s) => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 const extOf = (name) => path.extname(name).slice(1).toLowerCase();
 
+
+// ---------- Xbox 360 file types ----------
+// .xex and .zar are recognised by name. A .iso is only called Xbox 360 when it carries the Xbox disc signature
+// (so PS2 and GameCube discs are left alone). GOD and XBLA packages often have no extension at all, so those
+// are recognised by their header ("LIVE", "PIRS" or "CON ").
+const XDVDFS_MAGIC = 'MICROSOFT*XBOX*MEDIA';
+const XDVDFS_OFFSETS = [0x0, 0x02080000, 0x0FD90000, 0x18300000]; // plain, XGD3, XGD2, XGD1
+function readBytes(file, pos, len) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(len);
+    const n = fs.readSync(fd, buf, 0, len, pos);
+    return buf.subarray(0, n);
+  } catch (e) {
+    return Buffer.alloc(0);
+  } finally {
+    if (fd !== undefined) { try { fs.closeSync(fd); } catch (e) { /* ignore */ } }
+  }
+}
+function isXboxIso(file) {
+  for (const off of XDVDFS_OFFSETS) {
+    if (readBytes(file, off + 0x10000, 20).toString('latin1') === XDVDFS_MAGIC) return true;
+  }
+  return false;
+}
+function isStfsPackage(file) {
+  const m = readBytes(file, 0, 4).toString('latin1');
+  return m === 'LIVE' || m === 'PIRS' || m === 'CON ';
+}
+function utf16be(buf) {
+  const b = Buffer.from(buf);
+  for (let i = 0; i + 1 < b.length; i += 2) { const t = b[i]; b[i] = b[i + 1]; b[i + 1] = t; }
+  return b.toString('utf16le').replace(/\0.*$/s, '').trim();
+}
+// Real game name from a GOD/XBLA package header (the file itself is often named like 584111F7)
+function stfsTitle(file) {
+  return utf16be(readBytes(file, 0x1691, 0x80)) || utf16be(readBytes(file, 0x411, 0x80));
+}
+
 function consoleFromFolders(names) {
   // nearest folder first
   for (const n of names) {
@@ -58,16 +98,32 @@ function scanLibrary(root) {
       visited++;
       if (e.name.startsWith('.')) continue;
       const full = path.join(dir, e.name);
-      if (e.isDirectory()) { walk(full, [e.name, ...ancestors], depth + 1); continue; }
+      if (e.isDirectory()) {
+        // GOD games keep their data in a "<name>.data" folder next to the header file. Not games themselves.
+        if (/\.data$/i.test(e.name) && (consoleFromFolders(ancestors) || {}).id === 'xbox360') continue;
+        walk(full, [e.name, ...ancestors], depth + 1);
+        continue;
+      }
       const ext = extOf(e.name);
       const byFolder = consoleFromFolders(ancestors);
       let c = null;
-      if (byFolder && !JUNK.has(ext)) c = byFolder;
-      else c = DATA.CONSOLES.find((x) => x.exts.includes(ext)) || null;
+      let title = path.basename(e.name, path.extname(e.name));
+      if (byFolder && byFolder.id === 'xbox360') {
+        if (ext === 'iso') c = byFolder;
+        else if (byFolder.exts.includes(ext)) c = byFolder;
+        else if (!JUNK.has(ext) && ext.length < 8 && isStfsPackage(full)) c = byFolder;
+        if (c && ext !== 'iso' && ext !== 'xex' && ext !== 'zar') title = stfsTitle(full) || title;
+      } else if (byFolder && !JUNK.has(ext)) {
+        c = byFolder;
+      } else if (ext === 'iso') {
+        c = isXboxIso(full) ? DATA.CONSOLES.find((x) => x.id === 'xbox360') : null;
+      } else {
+        c = DATA.CONSOLES.find((x) => x.exts.includes(ext)) || null;
+      }
       if (!c) continue;
       let size = 0;
       try { size = fs.statSync(full).size; } catch (err) { /* ignore */ }
-      games.push({ title: path.basename(e.name, path.extname(e.name)), path: full, console: c.id, ext, size });
+      games.push({ title, path: full, console: c.id, ext, size });
     }
   }
   walk(root, [], 0);
@@ -454,6 +510,9 @@ ipcMain.handle('lib:import', async (e, { root, consoleId, files }) => {
           e.sender.send('import:progress', { name, index: i, total: files.length, fraction: done / total });
         }
       });
+      // A GOD game is a header file plus a "<name>.data" folder. Bring the folder along.
+      const dataDir = src + '.data';
+      if (fs.existsSync(dataDir) && fs.statSync(dataDir).isDirectory()) fs.cpSync(dataDir, dest + '.data', { recursive: true });
       copied++;
     } catch (err) {
       failed++;

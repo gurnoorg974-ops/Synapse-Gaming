@@ -1,5 +1,7 @@
 name: Build Windows exe
 on: workflow_dispatch
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: windows-latest
@@ -12,8 +14,24 @@ jobs:
         with:
           node-version: 20
       - run: npm install
+      # Every build gets its own version number, so the app can tell when a newer one exists
+      - name: Stamp the version
+        shell: bash
+        run: npm version "1.0.${{ github.run_number }}" --no-git-tag-version --allow-same-version
       - run: npm run dist
       - uses: actions/upload-artifact@v4
         with:
           name: SynapseGaming-Windows
           path: windows/dist/*.exe
+      # This release is what the app's updater downloads
+      - name: Publish the update
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "win-v1.0.${{ github.run_number }}" dist/SynapseGaming-Windows.exe \
+            --repo "${{ github.repository }}" \
+            --title "Synapse Gaming for Windows 1.0.${{ github.run_number }}" \
+            --notes "Automatic update build. Open Synapse Gaming and it will update itself." \
+            --latest=false
+

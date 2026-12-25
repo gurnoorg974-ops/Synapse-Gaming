@@ -11,7 +11,8 @@
     "dist": "electron-builder --win portable --x64"
   },
   "dependencies": {
-    "7zip-bin": "^5.2.0"
+    "7zip-bin": "^5.2.0",
+    "koffi": "^3.5.1"
   },
   "devDependencies": {
     "electron": "^33.2.0",
@@ -20,10 +21,27 @@
   "build": {
     "appId": "com.synapse.gaming.desktop",
     "productName": "Synapse Gaming",
-    "files": ["main.js", "preload.js", "src/**/*"],
-    "asarUnpack": ["node_modules/7zip-bin/**/*"],
-    "directories": { "output": "dist" },
-    "win": { "target": ["portable"], "icon": "src/icon.png" },
-    "portable": { "artifactName": "SynapseGaming-Windows.exe" }
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*"
+    ],
+    "asarUnpack": [
+      "node_modules/7zip-bin/**/*",
+      "node_modules/koffi/**/*",
+      "node_modules/@koromix/**/*"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        "portable"
+      ],
+      "icon": "src/icon.png"
+    },
+    "portable": {
+      "artifactName": "SynapseGaming-Windows.exe"
+    }
   }
 }

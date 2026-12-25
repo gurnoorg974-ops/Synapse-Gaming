@@ -157,9 +157,101 @@ function copyWithProgress(src, dest, onBytes) {
   });
 }
 
+// ---------- Xbox 360 title info (for real game icons) ----------
+function hex8(n) { return n.toString(16).toUpperCase().padStart(8, '0'); }
+function xexTitleId(buf) {
+  if (buf.length < 0x20 || buf.toString('latin1', 0, 4) !== 'XEX2') return null;
+  const count = buf.readUInt32BE(0x14);
+  for (let i = 0; i < count && 0x1C + i * 8 + 4 <= buf.length; i++) {
+    const key = buf.readUInt32BE(0x18 + i * 8);
+    const val = buf.readUInt32BE(0x1C + i * 8);
+    if (key === 0x00040006 && val + 0x10 <= buf.length) return hex8(buf.readUInt32BE(val + 0xC)); // execution info: title id
+  }
+  return null;
+}
+// Finds default.xex inside an Xbox disc image and returns its first bytes
+function isoDefaultXex(file) {
+  for (const off of XDVDFS_OFFSETS) {
+    const vd = readBytes(file, off + 0x10000, 0x20);
+    if (vd.length < 0x20 || vd.toString('latin1', 0, 20) !== XDVDFS_MAGIC) continue;
+    const rootSector = vd.readUInt32LE(0x14);
+    const rootSize = vd.readUInt32LE(0x18);
+    const dir = readBytes(file, off + rootSector * 2048, Math.min(rootSize, 1 << 20));
+    const seen = new Set();
+    const stack = [0];
+    while (stack.length) {
+      const p = stack.pop();
+      if (seen.has(p)) continue;
+      seen.add(p);
+      const o = p * 4;
+      if (o + 14 > dir.length) continue;
+      const left = dir.readUInt16LE(o), right = dir.readUInt16LE(o + 2);
+      if (left === 0xFFFF && right === 0xFFFF) continue;
+      const sector = dir.readUInt32LE(o + 4);
+      const nameLen = dir[o + 13];
+      const name = dir.toString('latin1', o + 14, o + 14 + nameLen);
+      if (name.toLowerCase() === 'default.xex') return readBytes(file, off + sector * 2048, 0x2000);
+      if (left) stack.push(left);
+      if (right) stack.push(right);
+    }
+  }
+  return null;
+}
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4E, 0x47]);
+function xboxTitleInfo(file) {
+  const head = readBytes(file, 0, 0x9800);
+  const magic = head.toString('latin1', 0, 4);
+  let info = null;
+  if (magic === 'LIVE' || magic === 'PIRS' || magic === 'CON ') {
+    if (head.length < 0x364) return null;
+    info = { titleId: hex8(head.readUInt32BE(0x360)), png: null };
+    // The package carries its own icon: the game's title icon first, then the package thumbnail
+    const sizes = head.length > 0x171A ? [[0x571A, head.readUInt32BE(0x1716)], [0x171A, head.readUInt32BE(0x1712)]] : [];
+    for (const [pos, len] of sizes) {
+      if (len > 8 && len <= 0x4000 && head.length >= pos + len && head.subarray(pos, pos + 4).equals(PNG_MAGIC)) { info.png = head.subarray(pos, pos + len); break; }
+    }
+  } else if (magic === 'XEX2') {
+    info = { titleId: xexTitleId(head), png: null };
+  } else {
+    const x = isoDefaultXex(file);
+    if (x) info = { titleId: xexTitleId(x), png: null };
+  }
+  return info && info.titleId && info.titleId !== '00000000' ? info : null;
+}
+async function getXboxCover(file) {
+  const info = xboxTitleInfo(file);
+  if (!info) return null;
+  const dir = path.join(app.getPath('userData'), 'covers');
+  fs.mkdirSync(dir, { recursive: true });
+  const base = path.join(dir, 'x360-' + info.titleId);
+  for (const ext of ['.png', '.jpg']) if (fs.existsSync(base + ext)) return pathToFileURL(base + ext).href;
+  if (fs.existsSync(base + '.none')) return null;
+  if (info.png) { fs.writeFileSync(base + '.png', info.png); return pathToFileURL(base + '.png').href; }
+  // Xbox's own picture store, keyed by title id
+  const id = '66acd000-77fe-1000-9115-d802' + info.titleId.toLowerCase();
+  let networkError = false;
+  for (const host of ['https://download-ssl.xbox.com', 'http://download.xbox.com']) {
+    for (const [ext, name] of [['.jpg', 'boxartlg.jpg'], ['.png', 'tile.png'], ['.jpg', 'boxartsm.jpg']]) {
+      try {
+        const res = await fetch(`${host}/content/images/${id}/1033/${name}`);
+        if (!res.ok) continue;
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.length < 500) continue;
+        fs.writeFileSync(base + ext, buf);
+        return pathToFileURL(base + ext).href;
+      } catch (e) { networkError = true; }
+    }
+  }
+  if (!networkError) fs.writeFileSync(base + '.none', '');
+  return null;
+}
+
 // ---------- covers ----------
 const clean = (s) => s.replace(/[&*/:<>?\\|"`]/g, '_');
-async function getCover(consoleId, title) {
+async function getCover(consoleId, title, gamePath) {
+  if (consoleId === 'xbox360' && gamePath) {
+    try { const u = await getXboxCover(gamePath); if (u) return u; } catch (e) { /* fall back to name lookup */ }
+  }
   const c = DATA.CONSOLES.find((x) => x.id === consoleId);
   if (!c || !c.thumbs.length) return null;
   const dir = path.join(app.getPath('userData'), 'covers');
@@ -541,9 +633,9 @@ function ensureControllerTool() {
     } catch (e) { /* ignore */ }
   });
 }
-// Speed mode for Xenia: these are passed on the command line, which overrides the config file, so they always apply.
-// readback_resolve and the accurate render-target path are the two big costs. Memory page refresh is another.
-const XENIA_SPEED_ARGS = ['--d3d12_readback_resolve=false', '--render_target_path_d3d12=rtv', '--render_target_path_vulkan=fbo', '--clear_memory_page_state=false'];
+// Speed mode edits Xenia's own config file (only keys that already exist in it), after backing the file up.
+// Nothing is passed on the command line, so Xenia always starts the same way.
+const XENIA_SPEED_VALUES = { d3d12_readback_resolve: false, render_target_path_d3d12: 'rtv', clear_memory_page_state: false };
 ipcMain.handle('xenia:optimize', async () => {
   const s = loadSettings();
   const exe = s.emulators.xenia;
@@ -551,7 +643,8 @@ ipcMain.handle('xenia:optimize', async () => {
   const file = xeniaConfigFile(s);
   if (file) {
     try {
-      writeToml(file, { draw_resolution_scale_x: 1, draw_resolution_scale_y: 1, postprocess_scaling_and_sharpening: '', postprocess_antialiasing: '', vsync: true });
+      if (!fs.existsSync(file + '.synapse-backup')) fs.copyFileSync(file, file + '.synapse-backup');
+      writeToml(file, { draw_resolution_scale_x: 1, draw_resolution_scale_y: 1, postprocess_scaling_and_sharpening: '', postprocess_antialiasing: '', vsync: true, ...XENIA_SPEED_VALUES });
       out.config = true;
     } catch (e) { /* ignore */ }
   }
@@ -567,6 +660,134 @@ ipcMain.handle('xenia:optimize', async () => {
   }
   saveSettings({ ...s, xeniaSpeed: true });
   return out;
+});
+
+// ---------- Xenia inside the Synapse window (Windows only) ----------
+// Xenia still runs as its own program. Its window is re-parented into the Synapse window and sized to fit
+// the play area. If anything here fails, Xenia simply stays in its own window.
+let W32;
+function win32() {
+  if (W32 !== undefined) return W32 || null;
+  try {
+    if (process.platform !== 'win32') throw new Error('not windows');
+    const koffi = require('koffi');
+    const u = koffi.load('user32.dll');
+    koffi.struct('RECT', { left: 'int32', top: 'int32', right: 'int32', bottom: 'int32' });
+    koffi.proto('bool __stdcall EnumWindowsProc(intptr hwnd, intptr lp)');
+    W32 = {
+      EnumWindows: u.func('bool __stdcall EnumWindows(EnumWindowsProc *cb, intptr lp)'),
+      GetWindowThreadProcessId: u.func('uint32 __stdcall GetWindowThreadProcessId(intptr hwnd, _Out_ uint32 *pid)'),
+      IsWindowVisible: u.func('bool __stdcall IsWindowVisible(intptr hwnd)'),
+      GetWindowRect: u.func('bool __stdcall GetWindowRect(intptr hwnd, _Out_ RECT *rect)'),
+      GetWindowLongPtrW: u.func('intptr __stdcall GetWindowLongPtrW(intptr hwnd, int idx)'),
+      SetWindowLongPtrW: u.func('intptr __stdcall SetWindowLongPtrW(intptr hwnd, int idx, intptr val)'),
+      SetParent: u.func('intptr __stdcall SetParent(intptr child, intptr parent)'),
+      SetWindowPos: u.func('bool __stdcall SetWindowPos(intptr hwnd, intptr after, int x, int y, int cx, int cy, uint32 flags)')
+    };
+  } catch (e) {
+    W32 = false;
+  }
+  return W32 || null;
+}
+const embed = { active: false, child: null, hwnd: 0, saved: 0, rect: null, timer: null };
+function sendEmbed(state) { if (win && !win.isDestroyed()) win.webContents.send('embed:state', state); }
+function embedApply() {
+  const w = win32();
+  if (!w || !embed.hwnd || !embed.rect) return;
+  const r = embed.rect;
+  w.SetWindowPos(embed.hwnd, 0, r.x, r.y, r.w, r.h, 0x10 | 0x20 | 0x40); // keep inactive, redraw frame, show
+}
+function embedFindWindow(pid) {
+  const w = win32();
+  let best = 0, bestArea = 0;
+  w.EnumWindows((hwnd) => {
+    const p = [0];
+    w.GetWindowThreadProcessId(hwnd, p);
+    if (p[0] === pid && w.IsWindowVisible(hwnd)) {
+      const r = {};
+      if (w.GetWindowRect(hwnd, r)) {
+        const cw = r.right - r.left, ch = r.bottom - r.top, area = cw * ch;
+        if (cw >= 200 && ch >= 120 && area > bestArea) { best = Number(hwnd); bestArea = area; }
+      }
+    }
+    return true;
+  }, 0);
+  return best;
+}
+function embedCleanup() {
+  if (embed.timer) clearInterval(embed.timer);
+  embed.timer = null; embed.active = false; embed.child = null; embed.hwnd = 0;
+}
+function embedStart(child) {
+  const w = win32();
+  if (!w || !child.pid || !win || win.isDestroyed()) return false;
+  embed.active = true; embed.child = child; embed.hwnd = 0; embed.rect = null;
+  const t0 = Date.now();
+  child.on('exit', () => { const was = embed.active; embedCleanup(); if (was) sendEmbed('closed'); });
+  embed.timer = setInterval(() => {
+    try {
+      if (!embed.active) return;
+      if (!embed.hwnd) {
+        const h = embedFindWindow(child.pid);
+        if (h) {
+          const style = Number(w.GetWindowLongPtrW(h, -16)) >>> 0;
+          embed.saved = style;
+          // no title bar or border, and make it a child window
+          const next = (((style & ~(0x00C00000 | 0x00040000 | 0x00080000 | 0x00020000 | 0x00010000 | 0x80000000)) | 0x40000000 | 0x10000000 | 0x04000000 | 0x02000000) >>> 0);
+          w.SetWindowLongPtrW(h, -16, next);
+          w.SetParent(h, Number(win.getNativeWindowHandle().readBigUInt64LE(0)));
+          embed.hwnd = h;
+          embedApply();
+          sendEmbed('ready');
+        } else if (Date.now() - t0 > 60000) {
+          embedCleanup();
+          sendEmbed('failed');
+        }
+      } else {
+        embedApply(); // keep it fitted even if Xenia resizes itself
+      }
+    } catch (e) {
+      embedCleanup();
+      sendEmbed('failed');
+    }
+  }, 400);
+  return true;
+}
+ipcMain.handle('embed:bounds', (_e, b) => {
+  const d = b.dpr || 1;
+  embed.rect = { x: Math.round(b.x * d), y: Math.round(b.y * d), w: Math.max(Math.round(b.w * d), 1), h: Math.max(Math.round(b.h * d), 1) };
+  try { embedApply(); } catch (e) { /* ignore */ }
+  return true;
+});
+ipcMain.handle('embed:stop', () => { try { if (embed.child) embed.child.kill(); } catch (e) { /* ignore */ } return true; });
+ipcMain.handle('embed:popout', () => {
+  const w = win32();
+  try {
+    if (w && embed.hwnd) {
+      const h = embed.hwnd;
+      w.SetParent(h, 0);
+      w.SetWindowLongPtrW(h, -16, (embed.saved | 0x10000000) >>> 0);
+      w.SetWindowPos(h, 0, 120, 120, 1280, 720, 0x20 | 0x40);
+    }
+  } catch (e) { /* ignore */ }
+  embedCleanup();
+  return true;
+});
+
+// Puts Xenia's config back exactly as it was before Optimize
+ipcMain.handle('xenia:restore', () => {
+  const s = loadSettings();
+  const file = xeniaConfigFile(s);
+  let restored = false;
+  try {
+    if (file && fs.existsSync(file + '.synapse-backup')) {
+      fs.copyFileSync(file + '.synapse-backup', file);
+      fs.unlinkSync(file + '.synapse-backup');
+      restored = true;
+    }
+  } catch (e) { /* ignore */ }
+  saveSettings({ ...s, xeniaSpeed: false });
+  return { ok: true, restored };
 });
 ipcMain.handle('game:launch', (_e, { consoleId, gamePath, title }) => {
   ensureControllerTool();
@@ -590,13 +811,13 @@ ipcMain.handle('game:launch', (_e, { consoleId, gamePath, title }) => {
     args = ['-L', core, gamePath, '-f'];
   }
   const fast = c.emu === 'xenia' && s.xeniaSpeed === true;
-  if (fast) args = [...XENIA_SPEED_ARGS, ...args];
   try {
     const child = spawn(exe, args, { detached: true, stdio: 'ignore', cwd: path.dirname(exe) });
     child.on('error', () => {});
     child.unref();
+    const inside = c.emu === 'xenia' && s.embedGames !== false && !embed.active && embedStart(child);
     if (fast && child.pid) { try { os.setPriority(child.pid, os.constants.priority.PRIORITY_HIGH); } catch (e) { /* ignore */ } }
-    return { ok: true };
+    return { ok: true, embed: !!inside };
   } catch (err) {
     return { ok: false, error: String(err) };
   }
@@ -649,7 +870,7 @@ ipcMain.handle('xenia:set', (_e, values) => {
 });
 ipcMain.handle('emu:install', (e, id) => installEmulator(e.sender, id));
 ipcMain.handle('emu:detect', (_e, folder) => detectEmulators(folder));
-ipcMain.handle('cover:get', (_e, { consoleId, title }) => getCover(consoleId, title));
+ipcMain.handle('cover:get', (_e, { consoleId, title, gamePath }) => getCover(consoleId, title, gamePath));
 ipcMain.handle('web:external', (_e, url) => (/^https:\/\//.test(url) ? shell.openExternal(url) : null));
 ipcMain.handle('web:cloud', (_e, url) => { if (/^https:\/\/www\.xbox\.com\//.test(url)) openCloud(url); });
 ipcMain.handle('shell:path', (_e, p) => shell.openPath(p));
@@ -752,12 +973,14 @@ function applyUpdate() {
     'move /y "%NEW%" "%OLD%" >nul 2>&1',
     'if not errorlevel 1 goto done',
     'set /a tries+=1',
-    'if %tries% geq 120 exit /b 1',
+    'if %tries% geq 120 goto fail',
     'ping -n 2 127.0.0.1 >nul',
     'goto retry',
     ':done',
     'start "" "%OLD%"',
     '(goto) 2>nul & del "%~f0"',
+    ':fail',
+    'start "" "%OLD%"',
     ''
   ].join('\r\n');
   try {

@@ -114,12 +114,46 @@
   }
 
   async function playGame(g) {
+    if (state.playing) return toast('Close the current game first');
     const r = await api.launch({ consoleId: g.console, gamePath: g.path, title: g.title });
+    if (r.ok && r.embed) return openPlayView(g.title);
     if (r.ok) return toast('Starting ' + g.title);
     if (r.error === 'needs-emulator') { toast(`Set up ${EMULATORS[r.emu].name} first (Emulators tab)`); return go('emulators'); }
     if (r.error === 'needs-core') return toast(`RetroArch is missing the ${r.core} core. Install it in RetroArch: Online Updater > Core Downloader.`);
     toast('Could not start the game');
   }
+
+
+  // ---------- playing inside Synapse ----------
+  function openPlayView(title) {
+    const status = h('span', { class: 'muted' }, 'Starting Xenia...');
+    const host = h('div', { class: 'embedhost' }, h('div', { class: 'muted' }, 'Loading the game...'));
+    const bar = h('div', { class: 'playbar' }, h('b', {}, title), status, h('div', { class: 'grow' }),
+      h('button', { class: 'btn small', onclick: async () => { await api.embedPopout(); closePlayView(); toast('Xenia moved to its own window'); } }, 'Pop out'),
+      h('button', { class: 'btn small', onclick: () => api.embedStop() }, 'Stop game'));
+    const view = h('div', { id: 'playview' }, bar, host);
+    document.body.append(view);
+    const send = () => { const r = host.getBoundingClientRect(); api.embedBounds({ x: r.left, y: r.top, w: r.width, h: r.height, dpr: window.devicePixelRatio || 1 }); };
+    const ro = new ResizeObserver(send);
+    ro.observe(host);
+    window.addEventListener('resize', send);
+    state.playing = { view, status, ro, send };
+    send();
+  }
+  function closePlayView() {
+    const p = state.playing;
+    if (!p) return;
+    p.ro.disconnect();
+    window.removeEventListener('resize', p.send);
+    p.view.remove();
+    state.playing = null;
+  }
+  api.onEmbedState((s) => {
+    if (!state.playing) return;
+    if (s === 'ready') { state.playing.status.textContent = 'Click the game once to use your keyboard. Controllers work right away.'; state.playing.send(); }
+    else if (s === 'failed') { closePlayView(); toast('Xenia opened in its own window'); }
+    else if (s === 'closed') closePlayView();
+  });
 
   let installingAll = false;
   async function installAll() {
@@ -156,7 +190,7 @@
       if (!en.isIntersecting) continue;
       io.unobserve(en.target);
       const el = en.target;
-      api.cover({ consoleId: el.dataset.console, title: el.dataset.title }).then((url) => {
+      api.cover({ consoleId: el.dataset.console, title: el.dataset.title, gamePath: el.dataset.path }).then((url) => {
         if (url) el.prepend(h('img', { src: url, alt: '' }));
       });
     }
@@ -164,7 +198,7 @@
 
   function gameCard(g) {
     const c = consoleById(g.console);
-    const cover = h('div', { class: 'cover', style: `background:linear-gradient(135deg, ${c.color}d9, var(--bg))`, 'data-console': c.id, 'data-title': g.title }, consoleIcon(c.id, '#fff', 64));
+    const cover = h('div', { class: 'cover', style: `background:linear-gradient(135deg, ${c.color}d9, var(--bg))`, 'data-console': c.id, 'data-title': g.title, 'data-path': g.path }, consoleIcon(c.id, '#fff', 64));
     io.observe(cover);
     const play = h('div', { class: 'play' });
     const tri = svg('svg', { viewBox: '0 0 24 24' });
@@ -309,7 +343,7 @@
           h('p', { class: 'muted' }, 'Upscaling and frame rate. Applies the next time you start Xenia.'),
           h('div', { class: 'card', style: 'margin:0 0 14px' },
             h('h2', {}, 'Fix lag and low FPS'),
-            h('p', { class: 'muted status', style: 'margin:0 0 10px' }, 'One click: native resolution, no upscaler or anti-aliasing, the fast graphics path with slow GPU read-backs turned off, the dedicated GPU forced on for Xenia, and Xenia started at high priority. Some games may show small graphical glitches in exchange for speed.'),
+            h('p', { class: 'muted status', style: 'margin:0 0 10px' }, 'One click: native resolution, no upscaler or anti-aliasing, the faster graphics path, the dedicated GPU forced on for Xenia, and high priority. Your Xenia settings are backed up first, and Undo puts them back. Some games may show small glitches in exchange for speed.'),
             h('div', { class: 'row wrap' },
               h('button', { class: 'btn primary', onclick: async () => {
                 const r = await api.xeniaOptimize();
@@ -317,7 +351,7 @@
                 toast(r.ok ? `Speed mode on.${r.gpu ? ' Dedicated GPU set.' : ''} Start your game again.` : 'Could not optimize');
                 render();
               } }, state.settings.xeniaSpeed ? 'Optimize again' : 'Optimize for speed'),
-              state.settings.xeniaSpeed && h('button', { class: 'btn', onclick: async () => { await save({ xeniaSpeed: false }); toast('Speed mode off. Accuracy settings are back.'); render(); } }, 'Turn speed mode off'),
+              state.settings.xeniaSpeed && h('button', { class: 'btn', onclick: async () => { const r = await api.xeniaRestore(); state.settings = await api.getSettings(); toast(r.restored ? 'Xenia settings put back as they were.' : 'Speed mode off.'); render(); } }, 'Undo and restore Xenia settings'),
               h('span', { class: 'status ' + (state.settings.xeniaSpeed ? 'ok' : 'muted') }, state.settings.xeniaSpeed ? 'Speed mode is on' : 'Speed mode is off'))),
           h('div', { class: 'row wrap', style: 'margin-bottom:14px' },
             preset('Performance', { sx: 1, sy: 1, up: '', aa: '', vsync: true }),
@@ -420,7 +454,9 @@
     const u = state.update;
     if (!u || !u.available || state.updHidden) return bar.classList.add('hidden');
     const later = h('button', { class: 'btn small', onclick: () => { state.updHidden = true; updBar(); } }, 'Later');
-    if (state.updReady) bar.replaceChildren(h('span', {}, h('b', {}, `Update ${u.latest} is ready.`), ' Restart to finish.'),
+    if (state.updCount != null) bar.replaceChildren(h('span', {}, h('b', {}, `Update ${u.latest} installing in ${state.updCount}s.`)),
+      h('button', { class: 'btn small', onclick: () => { state.updCount = null; updBar(); } }, 'Not now'));
+    else if (state.updReady) bar.replaceChildren(h('span', {}, h('b', {}, `Update ${u.latest} is ready.`), ' Restart to finish.'),
       h('button', { class: 'btn small primary', onclick: restartForUpdate }, 'Restart'), later);
     else if (state.updBusy) bar.replaceChildren(h('span', {}, `Downloading update ${u.latest}...`));
     else bar.replaceChildren(h('span', {}, h('b', {}, `Update ${u.latest} available.`)),
@@ -440,17 +476,38 @@
     const r = await api.updateApply();
     if (!r.ok) toast(r.error); else toast('Restarting...');
   }
-  async function checkUpdate(manual) {
+  async function checkUpdate(manual, startup) {
     const r = await api.updateCheck();
     state.update = r;
-    if (r.ok && r.available && state.settings.autoUpdate !== false && r.canUpdate && !manual) downloadUpdate(false);
+    const auto = r.ok && r.available && r.canUpdate && !manual && state.settings.autoUpdate !== false && !state.updBusy && !state.updReady;
     updBar();
+    if (auto) autoUpdate(!!startup);
     if (manual) {
       if (!r.ok) toast('Could not check for updates: ' + r.error);
       else if (!r.available) toast('You have the latest version (' + r.current + ')');
       else if (!r.canUpdate) toast('Update ' + r.latest + ' found. Updating only works in the built exe.');
     }
     if (state.tab === 'settings') render();
+  }
+  // Like Steam: download it, then restart into it. On launch that happens straight away; later it waits 10 seconds.
+  async function autoUpdate(startup) {
+    state.updHidden = false;
+    await downloadUpdate(false);
+    if (!state.updReady) return;
+    // One automatic attempt per version, so a failed swap can never turn into a restart loop
+    if (state.settings.updTry === state.update.latest) return updBar();
+    if (startup) return applyNow();
+    state.updCount = 10; updBar();
+    const t = setInterval(() => {
+      if (state.updCount == null) return clearInterval(t);
+      if (state.playing) return; // never restart in the middle of a game
+      state.updCount -= 1;
+      if (state.updCount <= 0) { clearInterval(t); state.updCount = null; applyNow(); } else updBar();
+    }, 1000);
+  }
+  async function applyNow() {
+    await save({ updTry: state.update.latest });
+    restartForUpdate();
   }
   api.onUpdateProgress((p) => {
     const bar = document.getElementById('updbar');
@@ -461,7 +518,7 @@
     let line = 'Checking...';
     if (u) line = !u.ok ? 'Could not check right now.' : u.available ? `Version ${u.latest} is available.` : 'You are up to date.';
     return h('div', { class: 'card' }, h('h2', {}, 'Updates'),
-      h('p', { class: 'muted' }, `Version ${u ? u.current : ''}. ${line} Updates come from the Synapse Gaming page on GitHub and replace this exe in place.`),
+      h('p', { class: 'muted' }, `Version ${u ? u.current : ''}. ${line} Synapse checks GitHub when it opens and every 2 minutes on the Library page, and installs updates by itself. It replaces this exe in place.`),
       h('div', { class: 'row wrap' },
         h('button', { class: 'btn primary', onclick: () => (u && u.available && u.canUpdate ? (state.updHidden = false, downloadUpdate(true)) : checkUpdate(true)) },
           u && u.available && u.canUpdate ? 'Update now' : 'Check for updates'),
@@ -485,6 +542,11 @@
         h('button', { class: 'btn' + (state.settings.builtin !== false ? ' primary' : ''), onclick: async () => { await save({ builtin: state.settings.builtin === false }); render(); } },
           state.settings.builtin !== false ? 'On' : 'Off')),
       updateCard(),
+      h('div', { class: 'card row' },
+        h('div', { class: 'grow' }, h('h2', {}, 'Play Xbox 360 games inside Synapse'),
+          h('div', { class: 'muted status' }, 'Xenia opens inside the Synapse window instead of a separate one. Use Pop out in the game bar if it ever misbehaves.')),
+        h('button', { class: 'btn' + (state.settings.embedGames !== false ? ' primary' : ''), onclick: async () => { await save({ embedGames: state.settings.embedGames === false }); render(); } },
+          state.settings.embedGames !== false ? 'On' : 'Off')),
       h('div', { class: 'card row' },
         h('div', { class: 'grow' }, h('h2', {}, 'Start DS4Windows with games'),
           h('div', { class: 'muted status' }, 'If DS4Windows is installed (Emulators tab), Synapse starts it in the background before a game so your PS5 or PS4 controller works.')),
@@ -539,7 +601,8 @@
       state.games = await api.scan(state.settings.root);
     }
     render();
-    checkUpdate(false);
+    checkUpdate(false, true);
+    setInterval(() => { if (state.tab === 'library' && !state.playing) checkUpdate(false, false); }, 120000);
   }
   init();
 })();

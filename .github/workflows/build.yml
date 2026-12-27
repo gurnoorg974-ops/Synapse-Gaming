@@ -1,0 +1,90 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  # The light Synapse app: quick, runs on every push
+  lite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+      - run: gradle :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SynapseGaming-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+      - name: Publish the apk
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk SynapseGaming.apk
+          gh release create "android-${{ github.run_number }}" SynapseGaming.apk \
+            --repo "${{ github.repository }}" \
+            --title "Synapse Gaming for Android (build ${{ github.run_number }})" \
+            --notes "Light build without Aether. Allow installs from your browser, then open the apk." \
+            --latest=false
+
+  # Synapse with Aether (Minecraft) built in. Slow, so it only runs when a zip update or a manual run asks for it
+  aether:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      # The Zalith Launcher 2 commit this skin was written and checked against
+      ZALITH_REF: be191e5d7c318ce0d8bb99ece44e6d91d7dadd79
+      OAUTH_CLIENT_ID: ${{ secrets.OAUTH_CLIENT_ID }}
+      CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get Zalith Launcher 2 at the pinned commit
+        run: |
+          mkdir zalith && cd zalith
+          git init -q
+          git remote add origin https://github.com/ZalithLauncher/ZalithLauncher2
+          git fetch -q --depth 1 origin "$ZALITH_REF"
+          git checkout -q FETCH_HEAD
+          git submodule update --init --recursive
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Apply the Synapse skin and merge Synapse in
+        run: python3 craft/apply_synapse_skin.py zalith
+      - name: Set up the Android NDK
+        run: |
+          ndk=$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -1)
+          if [ -z "$ndk" ] || [ ! -f "$ndk/source.properties" ]; then
+            sdkmanager --install "ndk;27.0.12077973"
+            ndk=$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)
+          fi
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+      - name: Build the APK (64-bit phones and tablets)
+        working-directory: zalith
+        run: |
+          chmod +x gradlew
+          ./gradlew ZalithLauncher:assembleDebug -Darch=arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SynapseAether-apk
+          path: zalith/ZalithLauncher/build/outputs/apk/debug/*.apk
+      - name: Publish to Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp zalith/ZalithLauncher/build/outputs/apk/debug/*.apk SynapseAether.apk
+          gh release create "aether-${{ github.run_number }}" SynapseAether.apk \
+            --repo "${{ github.repository }}" \
+            --title "Synapse with Aether (build ${{ github.run_number }})" \
+            --notes "Synapse with Aether built in. Aether is an unofficial modified version of Zalith Launcher 2 (GPL-3.0), commit $ZALITH_REF, with the patch in the craft folder of this repository. Not affiliated with the Zalith team, Mojang or Microsoft." \
+            --latest=false

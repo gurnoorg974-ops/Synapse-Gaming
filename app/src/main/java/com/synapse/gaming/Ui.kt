@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -98,11 +99,18 @@ fun OutlinedButton(
 fun FloatingNav(current: Tab, onTab: (Tab) -> Unit) {
     val barShape = RoundedCornerShape(32.dp)
     Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp)) {
+        val navScroll = androidx.compose.foundation.rememberScrollState()
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        androidx.compose.runtime.LaunchedEffect(current) {
+            // keep the selected tab in view
+            navScroll.animateScrollTo(with(density) { (Tab.entries.indexOf(current) * 58 - 90).coerceAtLeast(0).dp.roundToPx() })
+        }
         Row(
             Modifier.fillMaxWidth()
                 .clip(barShape)
                 .background(Color(0xCC12131C))
                 .border(1.dp, SynGlassRim, barShape)
+                .horizontalScroll(navScroll)
                 .padding(6.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -111,11 +119,11 @@ fun FloatingNav(current: Tab, onTab: (Tab) -> Unit) {
                 val sel = t == current
                 val interaction = remember { MutableInteractionSource() }
                 val (sx, sy) = stretchScale(interaction, 0.08f)
-                val w by animateFloatAsState(
-                    if (sel) 2.3f else 1f, spring(dampingRatio = 0.6f, stiffness = 300f), label = "w"
+                val w by androidx.compose.animation.core.animateDpAsState(
+                    if (sel) 124.dp else 54.dp, spring(dampingRatio = 0.6f, stiffness = 300f), label = "w"
                 )
                 Box(
-                    Modifier.weight(w).height(48.dp)
+                    Modifier.width(w).height(48.dp)
                         .graphicsLayer { scaleX = sx; scaleY = sy }
                         .clip(RoundedCornerShape(26.dp))
                         .background(if (sel) yellowGlass() else SolidColor(Color.Transparent))

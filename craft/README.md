@@ -3,8 +3,8 @@
 One app: the Synapse game library with Minecraft: Java Edition built in. The Minecraft part is an unofficial,
 re-skinned build of [Zalith Launcher 2](https://github.com/ZalithLauncher/ZalithLauncher2).
 
-This folder does not contain Zalith's code. The **Build Synapse Craft** workflow downloads Zalith Launcher 2 at one
-pinned commit, applies `apply_synapse_skin.py` to it, builds the APK and publishes it under Releases as `craft-N`.
+This folder does not contain Zalith's code. The **aether** job of the **Build APK** workflow downloads Zalith Launcher 2 at one
+pinned commit, applies `apply_synapse_skin.py` to it, builds the APK and publishes it under Releases as `aether-N`.
 
 ## What the skin changes
 - One window: the app is Synapse (library, consoles, cloud, lab) and its **Aether** tab shows the Minecraft

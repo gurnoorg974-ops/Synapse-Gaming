@@ -28,6 +28,10 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.zip.ZipInputStream
+import kotlinx.coroutines.launch
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -45,20 +49,6 @@ class DriversActivity : ComponentActivity() {
         }
     }
 }
-
-private class Series(
-    val id: String, val short: String, val name: String, val soc: String,
-    val gpu: String, val family: Int, val socModels: List<String>
-)
-
-private val SeriesList = listOf(
-    Series("s21", "S21", "Galaxy S21 series", "Snapdragon 888", "Adreno 660", 6, listOf("SM8350")),
-    Series("s22", "S22", "Galaxy S22 series", "Snapdragon 8 Gen 1", "Adreno 730", 7, listOf("SM8450", "SM8475")),
-    Series("s23", "S23", "Galaxy S23 series", "Snapdragon 8 Gen 2", "Adreno 740", 7, listOf("SM8550")),
-    Series("s24", "S24", "Galaxy S24 series", "Snapdragon 8 Gen 3", "Adreno 750", 7, listOf("SM8650")),
-    Series("s25", "S25", "Galaxy S25 series", "Snapdragon 8 Elite", "Adreno 830", 8, listOf("SM8750")),
-    Series("s26", "S26", "Galaxy S26 series", "Snapdragon 8 Elite Gen 5", "Adreno 840", 8, listOf("SM8850"))
-)
 
 private class DriverItem(
     val file: String, val release: String, val owner: String, val date: String, val sizeMb: Float,
@@ -122,11 +112,6 @@ private suspend fun fetchDrivers(): List<DriverItem> = withContext(Dispatchers.I
     out.sortedByDescending { it.date }
 }
 
-private fun detectSeries(): String {
-    val soc = if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL.uppercase() else ""
-    return SeriesList.firstOrNull { s -> s.socModels.any { it == soc } }?.id ?: "s24"
-}
-
 private fun download(ctx: Context, item: DriverItem) {
     try {
         val dm = ctx.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
@@ -151,14 +136,75 @@ private fun GlassCard(content: @Composable ColumnScope.() -> Unit) {
     }
 }
 
+private val hasAether: Boolean by lazy {
+    runCatching { Class.forName("com.movtery.zalithlauncher.ui.activities.MainActivity") }.isSuccess
+}
+
+private fun adviceFor(g: GpuInfo.Info): String = when (g.kind) {
+    GpuInfo.Kind.ADRENO -> "Your Adreno GPU can use custom Turnip drivers. Pick one below."
+    GpuInfo.Kind.MALI, GpuInfo.Kind.IMMORTALIS ->
+        "Arm's Mali and Immortalis GPUs have no custom drivers on Android, so your phone's own driver is used. " +
+            "If a game runs slowly, try another renderer in Aether > Settings > Renderer."
+    GpuInfo.Kind.XCLIPSE ->
+        "Samsung's Xclipse GPU only runs Samsung's own driver, so no custom driver exists for it. Your phone's own driver is used."
+    GpuInfo.Kind.POWERVR ->
+        "PowerVR GPUs have no custom drivers on Android, so your phone's own driver is used."
+    GpuInfo.Kind.OTHER ->
+        "We couldn't identify this graphics chip, so your phone's own driver is used."
+}
+
+private suspend fun installToAether(ctx: Context, d: DriverItem): String = withContext(Dispatchers.IO) {
+    try {
+        val tmp = File(ctx.cacheDir, "driver-download.zip")
+        val conn = URL(d.url).openConnection() as HttpURLConnection
+        conn.instanceFollowRedirects = true
+        conn.connectTimeout = 15000
+        conn.readTimeout = 30000
+        conn.inputStream.use { input -> tmp.outputStream().use { out -> input.copyTo(out) } }
+        val id = d.file.removeSuffix(".zip").replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val dir = File(ctx.filesDir, "aether-drivers/$id")
+        dir.deleteRecursively()
+        dir.mkdirs()
+        ZipInputStream(tmp.inputStream().buffered()).use { zin ->
+            var entry = zin.nextEntry
+            while (entry != null) {
+                val name = entry.name.substringAfterLast('/') // flat on purpose, so a zip can't write elsewhere
+                if (!entry.isDirectory && name.isNotEmpty()) File(dir, name).outputStream().use { zin.copyTo(it) }
+                entry = zin.nextEntry
+            }
+        }
+        tmp.delete()
+        val meta = File(dir, "meta.json")
+        if (!meta.isFile) {
+            dir.deleteRecursively()
+            return@withContext "This zip has no meta.json, so Aether can't load it."
+        }
+        val lib = JSONObject(meta.readText()).optString("libraryName")
+        if (lib.isBlank() || !File(dir, lib).isFile) {
+            dir.deleteRecursively()
+            return@withContext "The driver file named in meta.json is missing from the zip."
+        }
+        "Installed. In Aether open Settings > Renderer and choose it as the Vulkan driver."
+    } catch (e: Exception) {
+        "Couldn't install the driver: ${e.message}"
+    }
+}
+
 @Composable
 fun DriversScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     var items by remember { mutableStateOf<List<DriverItem>?>(null) }
-    var selected by remember { mutableStateOf(detectSeries()) }
-    LaunchedEffect(Unit) { items = fetchDrivers() }
-    val series = SeriesList.first { it.id == selected }
-    val shown = items?.filter { it.families.isEmpty() || series.family in it.families }
+    var gpu by remember { mutableStateOf<GpuInfo.Info?>(null) }
+    var family by remember { mutableStateOf(7) }
+    LaunchedEffect(Unit) {
+        val g = withContext(Dispatchers.Default) { GpuInfo.detect() }
+        gpu = g
+        g.adrenoFamily?.let { family = it }
+        items = fetchDrivers()
+    }
+    val g = gpu
+    val shown = items?.filter { it.families.isEmpty() || family in it.families }
 
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 14.dp),
@@ -169,74 +215,74 @@ fun DriversScreen(onBack: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(onClick = onBack) { Text("Back") }
                 Spacer(Modifier.width(12.dp))
-                Text("Turnip drivers", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text("Graphics drivers", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             }
         }
         item {
-            Text(
-                "Custom Turnip graphics drivers for aX360e. Pick your phone, then download the driver that fits it.",
-                color = SynMuted
-            )
-        }
-        item {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                SeriesList.forEach { s ->
-                    FilterChip(
-                        selected = selected == s.id, onClick = { selected = s.id },
-                        label = { Text(s.short) }, shape = RoundedCornerShape(50)
-                    )
+            GlassCard {
+                Text("${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}", fontWeight = FontWeight.Bold)
+                Text("Chip: ${SocInfo.model}", color = SynMuted)
+                if (g == null) Text("Detecting your graphics chip...", color = SynMuted)
+                else {
+                    Text("GPU: ${g.renderer}", color = SynRed)
+                    Text(adviceFor(g), style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
-        item {
-            GlassCard {
-                Text(series.name, fontWeight = FontWeight.Bold)
-                Text("${series.soc}  ·  ${series.gpu}", color = SynRed)
-                Text(
-                    "Other phones with the same chip work too. Galaxy models with an Exynos chip can't use Turnip drivers.",
-                    color = SynMuted, style = MaterialTheme.typography.labelMedium
-                )
+        if (g != null && g.kind == GpuInfo.Kind.ADRENO) {
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(6, 7, 8).forEach { f ->
+                        FilterChip(
+                            selected = family == f, onClick = { family = f },
+                            label = { Text("Adreno ${f}xx") }, shape = RoundedCornerShape(50)
+                        )
+                    }
+                }
             }
-        }
-        when {
-            shown == null -> item { Text("Loading the driver library...", color = SynMuted) }
-            shown.isEmpty() -> item {
-                Text("No drivers found for this phone right now. Check your connection and try again later.", color = SynMuted)
+            when {
+                shown == null -> item { Text("Loading the driver library...", color = SynMuted) }
+                shown.isEmpty() -> item {
+                    Text("No drivers found for this GPU right now. Check your connection and try again later.", color = SynMuted)
+                }
+                else -> items(shown) { d ->
+                    DriverCard(d, family, onInstall = {
+                        scope.launch {
+                            Toast.makeText(ctx, "Installing...", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(ctx, installToAether(ctx, d), Toast.LENGTH_LONG).show()
+                        }
+                    })
+                }
             }
-            else -> items(shown) { d -> DriverCard(d, series) }
-        }
-        item {
-            GlassCard {
-                Text("How to use", fontWeight = FontWeight.Bold)
-                listOf(
-                    "Tap Download on a driver. It saves to Downloads > Synapse-Turnip.",
-                    "Open aX360e and look in its settings for the GPU or custom driver option.",
-                    "Import the zip from Downloads > Synapse-Turnip, then restart the game.",
-                    "If a driver crashes or looks broken, try another one."
-                ).forEachIndexed { i, step -> Text("${i + 1}.  $step", style = MaterialTheme.typography.bodyMedium) }
-                Text(
-                    "These are community-made drivers, so use them at your own risk. They are in the AdrenoTools format, " +
-                        "which aX360e's driver loader should accept, but I can't confirm until you try.",
-                    color = SynMuted, style = MaterialTheme.typography.labelMedium
-                )
-                OutlinedButton(onClick = {
-                    val pkg = emulatorPackage(ctx, Console.XBOX360)
-                    val launch = pkg?.let { ctx.packageManager.getLaunchIntentForPackage(it) }
-                    if (launch != null) ctx.startActivity(launch)
-                    else Toast.makeText(ctx, "No Xbox 360 emulator installed", Toast.LENGTH_SHORT).show()
-                }) { Text("Open aX360e") }
+            item {
+                GlassCard {
+                    Text("How to use", fontWeight = FontWeight.Bold)
+                    val steps = if (hasAether) listOf(
+                        "Tap Install to Aether on a driver.",
+                        "Open Aether, then Settings > Renderer, and choose it as the Vulkan driver.",
+                        "If a driver crashes or looks broken, pick another one."
+                    ) else listOf(
+                        "Tap Download on a driver. It saves to Downloads > Synapse-Turnip.",
+                        "Open your emulator's settings and look for the GPU or custom driver option.",
+                        "Import the zip, then restart the game. If it misbehaves, try another driver."
+                    )
+                    steps.forEachIndexed { i, step -> Text("${i + 1}.  $step", style = MaterialTheme.typography.bodyMedium) }
+                    Text(
+                        "These are community-made drivers in the AdrenoTools format. Use them at your own risk.",
+                        color = SynMuted, style = MaterialTheme.typography.labelMedium
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun DriverCard(d: DriverItem, series: Series) {
+private fun DriverCard(d: DriverItem, family: Int, onInstall: () -> Unit) {
     val ctx = LocalContext.current
-    val matches = d.families.isEmpty() || series.family in d.families
+    val matches = d.families.isEmpty() || family in d.families
     val designed = if (d.families.isEmpty()) "Compatibility not stated by the author"
-    else "Designed for: " + SeriesList.filter { it.family in d.families }.joinToString(", ") { it.short } +
-        " (Adreno " + d.families.sorted().joinToString("/") { "${it}xx" } + ")"
+    else "Designed for Adreno " + d.families.sorted().joinToString("/") { "${it}xx" }
     GlassCard {
         Text(d.file, fontWeight = FontWeight.Bold)
         Text(
@@ -245,10 +291,14 @@ private fun DriverCard(d: DriverItem, series: Series) {
         )
         Text(designed, style = MaterialTheme.typography.bodyMedium)
         if (matches && d.families.isNotEmpty()) {
-            Text("Fits your ${series.short}", color = SynYellow, fontWeight = FontWeight.SemiBold)
+            Text("Fits your Adreno ${family}xx", color = SynYellow, fontWeight = FontWeight.SemiBold)
         }
         if (d.note.isNotEmpty()) Text(d.note, color = SynMuted, style = MaterialTheme.typography.labelMedium)
-        Button(onClick = { download(ctx, d) }) { Text("Download") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (hasAether) Button(onClick = onInstall) { Text("Install to Aether") }
+            if (hasAether) OutlinedButton(onClick = { download(ctx, d) }) { Text("Download") }
+            else Button(onClick = { download(ctx, d) }) { Text("Download") }
+        }
     }
 }
 
@@ -262,7 +312,7 @@ fun DriversPromoCard() {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Turnip driver library", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
             Text(
-                "Download custom Turnip graphics drivers for aX360e. Pick your Galaxy S-series phone and see which driver fits.",
+                "Detects your phone's graphics chip and finds a matching driver if one exists.",
                 color = SynMuted, style = MaterialTheme.typography.bodyMedium
             )
             Button(onClick = { ctx.startActivity(Intent(ctx, DriversActivity::class.java)) }) { Text("Open library") }

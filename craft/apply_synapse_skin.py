@@ -300,4 +300,37 @@ replace_once(host, """                    confirmResult = {
         }
 """)
 
+# 9. Drivers installed from Synapse's driver screen show up in Aether's Vulkan driver list
+dpm = src / 'game/plugin/driver/DriverPluginManager.kt'
+replace_once(dpm, """                isLauncher = true
+            )
+        )
+""", """                isLauncher = true
+            )
+        )
+        // Drivers installed from Synapse's driver screen
+        runCatching {
+            java.io.File(context.filesDir, "aether-drivers").listFiles()?.filter { it.isDirectory }?.forEach { dir ->
+                val meta = java.io.File(dir, "meta.json")
+                if (!meta.isFile) return@forEach
+                val json = org.json.JSONObject(meta.readText())
+                val lib = json.optString("libraryName").ifBlank { DEFAULT_DRIVER_LIB }
+                if (!java.io.File(dir, lib).isFile) return@forEach
+                driverList.add(
+                    Driver(
+                        id = "synapse:" + dir.name,
+                        appName = "Synapse",
+                        appVersion = json.optString("driverVersion"),
+                        name = json.optString("name").ifBlank { dir.name },
+                        summary = json.optString("description").ifBlank { null },
+                        path = dir.absolutePath,
+                        isLauncher = false,
+                        lib = lib,
+                        gpu = DriverGpu.ADRENO
+                    )
+                )
+            }
+        }
+""")
+
 print('Synapse skin applied to', root)

@@ -225,8 +225,9 @@ fun MinecraftScreen() {
 """)
 
 main_kt = dest_src / 'MainActivity.kt'
+replace_once(main_kt, 'import androidx.compose.material.icons.filled.Settings\n', 'import androidx.compose.material.icons.filled.PlayArrow\nimport androidx.compose.material.icons.filled.Settings\n')
 replace_once(main_kt, '    Settings("Settings", Icons.Default.Settings)\n}',
-             '    Aether("Aether", androidx.compose.material.icons.Icons.Default.PlayArrow),\n    Settings("Settings", Icons.Default.Settings)\n}')
+             '    Aether("Aether", Icons.Default.PlayArrow),\n    Settings("Settings", Icons.Default.Settings)\n}')
 replace_once(main_kt, '                Tab.Lab -> LabScreen()\n', '                Tab.Lab -> LabScreen()\n                Tab.Aether -> { val mc = SynapseHost.minecraft; if (mc != null) mc() else MinecraftScreen() }\n')
 
 # resources Synapse's screens need (renamed so they cannot collide with Zalith's files)

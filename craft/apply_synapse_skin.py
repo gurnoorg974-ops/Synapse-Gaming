@@ -241,7 +241,9 @@ shutil.copy(synapse_app / 'res/xml/file_paths.xml', res / 'xml/synapse_file_path
 # build: LibretroDroid (Synapse's built-in player), icons, and shared native libraries
 replace_once(gradle, '"**/libbytehook.so")', '"**/libbytehook.so", "**/libc++_shared.so")')
 s = read(gradle)
-s, n = re.subn(r'^dependencies \{\n', 'dependencies {\n    implementation("com.github.Swordfish90:LibretroDroid:0.12.0")\n'
+s, n = re.subn(r'^dependencies \{\n', '// LibretroDroid drags in an old Kotlin runtime whose classes Zalith already has (parcelize), which fails the build\n'
+               'configurations.configureEach {\n    exclude(group = "org.jetbrains.kotlin", module = "kotlin-android-extensions-runtime")\n}\n\n'
+               'dependencies {\n    implementation("com.github.Swordfish90:LibretroDroid:0.12.0")\n'
                '    implementation("androidx.compose.material:material-icons-core:1.7.8")\n', s, count=1, flags=re.M)
 assert n == 1, 'build.gradle.kts: dependencies block not found'
 write(gradle, s)
